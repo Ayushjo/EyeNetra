@@ -11,9 +11,12 @@ import { useVoiceStore, voiceLevels, type VoicePhase } from "@/store/voiceStore"
  *   off        dim slate, slow breathing
  *   connecting soft indigo, quickening
  *   listening  indigo, gentle swirl
- *   user       brighter indigo + ripples driven by the customer's mic
+ *   user       brighter indigo; the thin outline swells with the customer's voice
  *   thinking   violet, fast inner swirl
- *   speaking   luminous indigo, nucleus rides the bot's voice
+ *   speaking   luminous indigo; the whole sphere swells and settles with the bot's voice
+ *
+ * Who is talking is split cleanly: the SPHERE moves only for the assistant,
+ * the thin OUTLINE around it only for the customer (mic, or typing in text mode).
  *
  * Levels come from voiceLevels (Web Audio RMS), read every animation frame
  * so the orb follows syllables without any React re-render.
@@ -33,7 +36,8 @@ varying vec2 vUv;
 uniform float uTime;
 uniform float uLevel;   // active audio level 0..1
 uniform float uSwirl;   // inner flow speed
-uniform float uRipple;  // ripple strength (customer speaking)
+uniform float uRing;       // outline visibility (session live)
+uniform float uRingLevel;  // customer's voice 0..1: the outline expands with it
 uniform vec3 uColA;
 uniform vec3 uColB;
 uniform vec3 uColRim;
@@ -64,10 +68,11 @@ void main() {
   float ang = atan(uv.y, uv.x);
   float t = uTime;
 
-  // Radius: breathing + audio, with a noisy wobble when loud.
+  // Radius: breathing, and the assistant's voice swells the whole sphere
+  // (syllable by syllable), with a little organic wobble.
   float breathe = 0.015 * sin(t * 1.6);
-  float wob = (noise(vec3(cos(ang) * 1.6, sin(ang) * 1.6, t * 1.4)) - 0.5) * (0.035 + 0.15 * uLevel);
-  float R = 0.52 + breathe + 0.06 * uLevel + wob;
+  float wob = (noise(vec3(cos(ang) * 1.6, sin(ang) * 1.6, t * 1.4)) - 0.5) * (0.03 + 0.06 * uLevel);
+  float R = 0.50 + breathe + 0.13 * uLevel + wob;
 
   vec3 col = vec3(0.0);
   float alpha = 0.0;
@@ -104,15 +109,13 @@ void main() {
     alpha = max(alpha, edge);
   }
 
-  // Ripples while the customer speaks.
-  if (uRipple > 0.001) {
-    for (int k = 0; k < 3; k++) {
-      float ph = fract(t * 0.7 + float(k) / 3.0);
-      float rr = R + ph * 0.42;
-      float ring2 = exp(-pow((r - rr) * 70.0, 2.0)) * (1.0 - ph) * uRipple;
-      col += uColRim * ring2;
-      alpha = max(alpha, ring2);
-    }
+  // Thin outline: still while nobody talks, it expands and contracts with
+  // the customer's voice (clear of the sphere even at its largest).
+  if (uRing > 0.001) {
+    float rr = 0.72 + 0.16 * uRingLevel;
+    float line = exp(-pow((r - rr) * 95.0, 2.0)) * uRing * (0.40 + 0.60 * uRingLevel);
+    col += uColRim * line;
+    alpha = max(alpha, line);
   }
 
   col *= uDim;
@@ -170,12 +173,13 @@ export function VoiceOrb({ size, className = "" }: { size?: number; className?: 
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     const u = (n: string) => gl.getUniformLocation(prog, n);
-    const uTime = u("uTime"), uLevel = u("uLevel"), uSwirl = u("uSwirl"), uRipple = u("uRipple");
+    const uTime = u("uTime"), uLevel = u("uLevel"), uSwirl = u("uSwirl");
+    const uRing = u("uRing"), uRingLevel = u("uRingLevel");
     const uColA = u("uColA"), uColB = u("uColB"), uColRim = u("uColRim"), uDim = u("uDim");
 
     // Current look, eased toward the target phase's look each frame.
     const cur: Look = structuredClone(LOOKS[useVoiceStore.getState().phase]);
-    let level = 0, ripple = 0;
+    let level = 0, ring = 0, ringLevel = 0;
     const t0 = performance.now();
     let raf = 0;
 
@@ -197,15 +201,23 @@ export function VoiceOrb({ size, className = "" }: { size?: number; className?: 
       cur.swirl += (tgt.swirl - cur.swirl) * k;
       cur.dim += (tgt.dim - cur.dim) * k;
 
-      const want =
-        phase === "speaking" ? voiceLevels.bot : phase === "user" || phase === "listening" ? voiceLevels.mic * 0.8 : 0.15;
-      level += (want - level) * 0.35;
-      ripple += ((phase === "user" ? 0.4 + voiceLevels.mic : 0) - ripple) * 0.1;
+      // Sphere: the assistant's voice only. Quick to swell, a little slower
+      // to settle, so it pulses with syllables instead of jittering.
+      const speaking = phase === "speaking";
+      const want = speaking ? voiceLevels.bot : 0;
+      level += (want - level) * (want > level ? 0.45 : 0.18);
+      // Outline: shown while a session is live; rides the customer's voice.
+      // The mic meter idles around 0.3 on room noise, so that is the floor.
+      const live = phase !== "off" && phase !== "error";
+      ring += ((live ? 1 : 0) - ring) * 0.08;
+      const voice = speaking ? 0 : Math.min(1, Math.max(0, (voiceLevels.mic - 0.3) / 0.5));
+      ringLevel += (voice - ringLevel) * (voice > ringLevel ? 0.5 : 0.15);
 
       gl.uniform1f(uTime, (performance.now() - t0) / 1000);
       gl.uniform1f(uLevel, Math.min(1, level));
       gl.uniform1f(uSwirl, cur.swirl);
-      gl.uniform1f(uRipple, Math.min(1, ripple));
+      gl.uniform1f(uRing, ring);
+      gl.uniform1f(uRingLevel, Math.min(1, ringLevel));
       gl.uniform3fv(uColA, cur.a);
       gl.uniform3fv(uColB, cur.b);
       gl.uniform3fv(uColRim, cur.rim);
