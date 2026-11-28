@@ -27,6 +27,14 @@ _LIKE = re.compile(
 )
 _YES = re.compile(r"^(?:हाँ|हां|हा|जी\s*हाँ|जी\s*हां|हाँ\s*जी|हां\s*जी|ज़रूर|जरूर|ठीक\s*है|बिल्कुल|ओके|yes|haan|han|ji|ok|okay|sure|zaroor)(?=[\s।,.!]|$)", re.I)
 # (\b fails after Devanagari vowel signs like "ँ": they are not \w characters.)
+_COLOUR = re.compile(r"रंग|कलर|\bcolou?rs?\b|\brang\b|\bshade\b", re.I)
+# "Another colour" without naming one. Bare "और" is left out on purpose:
+# "और gold में?" names a colour and goes to the LLM.
+_OTHER = re.compile(
+    r"दूसरा|दूसरी|दूसरे|अगला|अगली|अगले|कोई\s*और|और\s*कोई|\bdusr[aie]\b|\bdoosr[aie]\b|\bagl[aie]\b|"
+    r"\bkoi\s*aur\b|\baur\s*koi\b|\bnext\b|\banother\b|\bother\b|\bdifferent\b",
+    re.I,
+)
 _EXEC = re.compile(r"बात\s*करवा|बात\s*करा|बुला|executive|एग्ज़?ीक्यूटिव|एक्ज़?ीक्यूटिव|baat\s*kar", re.I)
 
 
@@ -41,6 +49,14 @@ def fast_intent(text: str, available: set[str]) -> str | None:
         return None
     neg = bool(_NEG.search(t))
     question = bool(_QUESTION.search(t))
+
+    # Colour turns: "दूसरा रंग" is the next COLOUR of this frame, never the
+    # next frame. A named colour ("gold में दिखाओ") goes to the LLM.
+    if _COLOUR.search(t):
+        if _OTHER.search(t) and not (neg or question):
+            return "next_colour" if "next_colour" in available else None
+        if _NEXT.search(t):
+            return None
 
     contrast = bool(re.search(r"\sपर\s|लेकिन|मगर|\bbut\b|\bpar\b|\blekin\b", t))
     if "wants_executive" in available and not (neg or question or contrast or _NEXT.search(t)):

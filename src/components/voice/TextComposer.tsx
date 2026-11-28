@@ -59,6 +59,21 @@ export function TextComposer() {
     };
   }, [phase]);
 
+  // Text mode has no mic either: each keystroke nudges the customer's level
+  // (the orb's outline), which then settles.
+  useEffect(() => {
+    let raf = 0;
+    const decay = () => {
+      voiceLevels.mic *= 0.92;
+      raf = requestAnimationFrame(decay);
+    };
+    raf = requestAnimationFrame(decay);
+    return () => {
+      cancelAnimationFrame(raf);
+      voiceLevels.mic = 0;
+    };
+  }, []);
+
   const live = status === "connected" || status === "connecting";
   const busy = phase === "thinking" || status === "connecting";
   const replies = ended ? [] : QUICK_REPLIES[stage ?? "start"];
@@ -110,7 +125,10 @@ export function TextComposer() {
         </span>
         <input
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            voiceLevels.mic = Math.min(1, voiceLevels.mic + 0.45);
+          }}
           placeholder={placeholder}
           enterKeyHint="send"
           autoComplete="off"

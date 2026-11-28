@@ -75,7 +75,7 @@ async def main():
     check("show node: try-on action BEFORE the spoken line", acts[0]["type"] == "show_tryon" and acts[1]["type"] == "tts_say")
     check("show node asks the fixed next question", say_text(show).endswith(F.ASK_NEXT))
     check("price spoken in Devanagari words, no digits", not any(ch.isdigit() for ch in say_text(show)))
-    check("show node tools", fn_names(show) == ["next_frame", "like_frame", "set_preferences", "finish"])
+    check("show node tools", fn_names(show)[:4] == ["next_frame", "like_frame", "set_preferences", "finish"])
 
     await flow._show_tryon_action(acts[0], fm)
     check("try-on pushed to the browser", pushed[-1]["kind"] == "try_on_frame" and pushed[-1]["sku"] == frames[0]["sku"])
@@ -94,7 +94,8 @@ async def main():
     check("show_again → first frame", node["name"] == "show_0")
 
     _, liked = await flow._like_frame({}, fm)
-    check("like → 'liked' UI event for the frame on the face", pushed[-1] == {"kind": "liked", "sku": frames[0]["sku"]})
+    check("like → 'liked' UI event for the frame on the face",
+          pushed[-1]["kind"] == "liked" and pushed[-1]["sku"] == frames[0]["sku"])
     check("like → liked with executive offer", liked["name"] == "liked" and "executive" in say_text(liked))
     _, lead = await flow._wants_executive({}, fm)
     check("executive → lead asks name", say_text(lead) == F.ASK_NAME)
@@ -110,6 +111,61 @@ async def main():
     fm.state["prefs"] = {}
     res, node = await flow._set_preferences({"max_price": 5000, "shape": "hexagon-nonexistent"}, fm)
     check("impossible shape → relaxed with fixed explanation", res["found"] > 0 and say_text(node).startswith(F.RELAXED))
+
+    # Colours: the agent knows the colour on the face, never offers it again,
+    # "next colour" cycles, and a like carries frame + colour.
+    fm.state = {"prefs": {}}
+    await flow._set_preferences({"max_price": 5000}, fm)
+    frames = fm.state["frames"]
+    multi = next(i for i, f in enumerate(frames) if len(F.tryon_colours(f["sku"])) > 1)
+    single = next((i for i, f in enumerate(frames) if len(F.tryon_colours(f["sku"])) == 1), None)
+    fm.state["idx"] = multi
+    f = frames[multi]
+    colours = F.tryon_colours(f["sku"])
+    default = F.resolve_tryon(f["sku"])["tryon_variant_id"]
+    cur = next(c for c in colours if c["id"] == default)
+    fm.state["colour"] = default
+    node = flow.show_node(frames, multi)
+    fn = next((x for x in node["functions"] if x.name == "change_colour"), None)
+    others = [c["name"] for c in colours if c["id"] != default]
+    check("change_colour offers only the OTHER colours", fn is not None and fn.properties["colour"]["enum"] == others)
+    check("next_colour offered", "next_colour" in fn_names(node))
+    prompt = node["task_messages"][0]["content"]
+    check("prompt names the colour on the face", f"in {cur['name']} now" in prompt)
+
+    res, _ = await flow._change_colour({"colour": cur["name"]}, fm)
+    check("asking for the current colour → 'already', nothing pushed", res["status"] == "already_this_colour")
+
+    i = next(k for k, c in enumerate(colours) if c["id"] == default)
+    nxt = colours[(i + 1) % len(colours)]
+    res, node = await flow._next_colour({}, fm)
+    check("next_colour → the next colour in the list",
+          pushed[-1]["kind"] == "set_colour" and pushed[-1]["variantId"] == nxt["id"] and fm.state["colour"] == nxt["id"])
+    check("recoloured node: no try-on action, fixed colour line",
+          node["pre_actions"][0]["type"] == "tts_say" and nxt["name"] in say_text(node))
+    check("recoloured node no longer offers the new colour",
+          nxt["name"] not in next(x for x in node["functions"] if x.name == "change_colour").properties["colour"]["enum"])
+    for _ in range(len(colours)):
+        await flow._next_colour({}, fm)
+    check("next_colour goes all the way round", fm.state["colour"] == nxt["id"])
+
+    before = len(pushed)
+    res, _ = await flow._change_colour({"colour": "Purple Polka"}, fm)
+    check("unknown colour → error listing real colours, nothing pushed",
+          res.get("error") and res["colours"] == [c["name"] for c in colours] and len(pushed) == before)
+
+    _, liked = await flow._like_frame({}, fm)
+    check("like carries frame + colour on the face",
+          pushed[-1] == {"kind": "liked", "sku": f["sku"], "frameId": F.resolve_tryon(f["sku"])["tryon_frame_id"],
+                         "variantId": fm.state["colour"]})
+    check("liked line names the colour", nxt["name"] in say_text(liked))
+    _, back = await flow._next_colour({}, fm)
+    check("recolour after a like → back to showing (a new combination to like)", back["name"] == f"show_{multi}")
+    if single is not None:
+        node = flow.show_node(frames, single)
+        check("one-colour frame: no colour functions, prompt says only one colour",
+              "change_colour" not in fn_names(node) and "next_colour" not in fn_names(node)
+              and "only in" in node["task_messages"][0]["content"])
 
     # Same inputs → identical lines (determinism).
     a = say_text(flow.show_node(frames, 0))

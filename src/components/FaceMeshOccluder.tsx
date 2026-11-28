@@ -259,9 +259,13 @@ export function FaceMeshOccluder({ anchorRef }: { anchorRef: React.RefObject<Gro
     skullShadow.matrixAutoUpdate = false;
     skullShadow.matrix.copy(cap.matrix);
     skullShadow.matrixWorldNeedsUpdate = true;
-    skullShadow.visible = metric;
+    // Shadows only under glasses that are actually on the face: with no frame
+    // picked yet, selectedFrame() is just a stand-in for the fit maths.
+    const wearing = state.selectedFrameId != null;
+    skullShadow.visible = metric && wearing;
 
-    mesh.visible = cap.visible = earL.visible = earR.visible = shadow.visible = true;
+    mesh.visible = cap.visible = earL.visible = earR.visible = true;
+    shadow.visible = wearing;
   });
 
   return (

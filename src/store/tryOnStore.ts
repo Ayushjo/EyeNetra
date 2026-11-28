@@ -60,8 +60,9 @@ export type CaptureState = {
 };
 
 type TryOnState = {
-  selectedFrameId: string;
-  selectedVariantId: string;
+  /** null until the customer picks a frame (tap / dial) or the assistant shows one. */
+  selectedFrameId: string | null;
+  selectedVariantId: string | null;
   landmarks: LandmarkPoint[] | null;
   /** FaceLandmarker facialTransformationMatrixes[0].data (row-major 4×4). */
   transformMatrix: number[] | null;
@@ -116,6 +117,11 @@ type TryOnState = {
   /** Background fit-size calibration progress (customer-visible, no action needed). */
   autoCalib: { n: number; sigmaMm: number | null; applied: boolean; reject?: string | null };
 
+  /**
+   * The frame on the face. With nothing selected yet this is FRAMES[0], so
+   * fit maths always has dimensions; check selectedFrameId to know whether
+   * glasses are actually shown.
+   */
   selectedFrame: () => FrameSku;
   selectedVariant: () => FrameVariant;
   setFrame: (frameId: string) => void;
@@ -158,12 +164,13 @@ type TryOnState = {
 type TryOnStore = ReturnType<typeof createTryOnStore>;
 
 /** Bump when store shape/actions change so Fast Refresh doesn't keep a stale singleton. */
-const STORE_VERSION = 9;
+const STORE_VERSION = 10;
 
 function createTryOnStore() {
   return create<TryOnState>((set, get) => ({
-    selectedFrameId: FRAMES[0].id,
-    selectedVariantId: FRAMES[0].variants[0].id,
+    // Start bare-faced: glasses appear only once a frame is picked.
+    selectedFrameId: null,
+    selectedVariantId: null,
     landmarks: null,
     transformMatrix: null,
     hasFace: false,
@@ -195,9 +202,9 @@ function createTryOnStore() {
   faceProfile: null,
   lastMediapipeScale: null,
 
-  selectedFrame: () => getFrameById(get().selectedFrameId),
+  selectedFrame: () => getFrameById(get().selectedFrameId ?? FRAMES[0].id),
     selectedVariant: () => {
-      const frame = getFrameById(get().selectedFrameId);
+      const frame = getFrameById(get().selectedFrameId ?? FRAMES[0].id);
       return (
         frame.variants.find((v) => v.id === get().selectedVariantId) ??
         frame.variants[0]

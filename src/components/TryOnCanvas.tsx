@@ -88,8 +88,10 @@ function GlassesAnchor() {
   // Deferred selection: when the assistant (or a tap) switches frames, React
   // keeps rendering the CURRENT glasses until the new GLB has loaded instead
   // of showing the Suspense fallback (no glasses) in between.
-  const shownKey = useDeferredValue(`${selectedFrameId}|${selectedVariantId}`);
+  // Nothing picked yet → no glasses (the empty key renders no model).
+  const shownKey = useDeferredValue(selectedFrameId ? `${selectedFrameId}|${selectedVariantId ?? ""}` : "");
   const [frameId, variantId] = shownKey.split("|");
+  const hasGlasses = frameId !== "";
   const frame = getFrameById(frameId);
   const variant = frame.variants.find((v) => v.id === variantId) ?? frame.variants[0];
 
@@ -161,15 +163,17 @@ function GlassesAnchor() {
           Visibility is owned by useFitEngine (do NOT set visible={false} here —
           React re-applies JSX props and would fight the imperative show). */}
       <group ref={offsetRef} position={localOffset}>
-        <Suspense fallback={null}>
-          <GlassesModel
-            key={`${frameId}-${variantId}`}
-            glbPath={frame.glbPath}
-            variant={variant}
-            fit={frame.fit}
-            onPivotDebug={onPivotDebug}
-          />
-        </Suspense>
+        {hasGlasses ? (
+          <Suspense fallback={null}>
+            <GlassesModel
+              key={`${frameId}-${variantId}`}
+              glbPath={frame.glbPath}
+              variant={variant}
+              fit={frame.fit}
+              onPivotDebug={onPivotDebug}
+            />
+          </Suspense>
+        ) : null}
       </group>
     </group>
   );

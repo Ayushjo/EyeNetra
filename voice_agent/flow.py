@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable
 
 from loguru import logger
 
-from catalogue import resolve_tryon, search_frames
+from catalogue import resolve_tryon, search_frames, tryon_colours
 from pipecat.flows import FlowManager, FlowsFunctionSchema, NodeConfig
 from speech_text import rupees
 from tools import _normalise_args, execute_tool
@@ -43,6 +43,7 @@ ASK_NEXT = "पसंद आया, या अगला दिखाऊँ?"
 RELAXED = "उस स्टाइल में अभी कुछ नहीं है, पर आपके बजट में ये फ्रेम हैं।"
 NO_RESULTS = "इस बजट में अभी कोई फ्रेम नहीं है। बजट थोड़ा बढ़ाएँ, या कोई और स्टाइल देखें?"
 END_OF_LIST = "आपकी पसंद के ये सारे फ्रेम थे। कोई और स्टाइल या बजट देखें, या शुरू से दोबारा दिखाऊँ?"
+COLOUR_SHOWN = "यह रहा {colour} रंग में।"
 LIKED = "बढ़िया पसंद! {name}, {price}। क्या आप हमारे executive से बात करना चाहेंगे, ताकि lens और बाकी चीज़ें फ़ाइनल हो जाएँ?"
 ASK_NAME = "ज़रूर। आपका नाम और मोबाइल नंबर बता दीजिए?"
 LEAD_DONE = "धन्यवाद जी! हमारे executive अभी आपसे मिलेंगे।"
@@ -62,6 +63,8 @@ SHAPES = ["round", "rectangular", "square", "aviator", "cat-eye", "oval"]
 
 # Sends one UI event to the try-on page (RTVI server message). Kinds:
 #   try_on_frame {sku, name, brand, frameId, variantId, price, shape, index, total}
+#   set_colour {sku, frameId, variantId, colour}   same frame, another colour
+#   liked {sku, frameId, variantId}   the frame AND colour on the face (one heart per combination)
 #   liked {sku}        session_end {}
 #   stage {stage}      which step the conversation is on (the page offers
 #                      quick replies that fit it — text mode)
@@ -87,6 +90,42 @@ def _frame_facts(f: dict) -> str:
         f"{f['brand']} {f['name']}: price {f['price']} rupees, shape {f['shape']}, "
         f"material {f['material']}, for {f['gender']}, {'in stock' if f.get('stock', 0) > 0 else 'out of stock'}."
     )
+
+
+def _default_colour(f: dict) -> str | None:
+    """The colour a frame is first shown in (tryon_map.csv)."""
+    target = resolve_tryon(f["sku"])
+    return target["tryon_variant_id"] if target else None
+
+
+def _current_colour(f: dict, colour_id: str | None) -> dict | None:
+    """{"id", "name"} of the colour on the face, or None if the frame has no colours listed."""
+    colours = tryon_colours(f["sku"])
+    if not colours:
+        return None
+    wanted = colour_id or _default_colour(f)
+    return next((c for c in colours if c["id"] == wanted), colours[0])
+
+
+def _colour_facts(f: dict, colour_id: str | None) -> str:
+    """What the task prompt says about colours for the frame on the face."""
+    colours = tryon_colours(f["sku"])
+    current = _current_colour(f, colour_id)
+    if current and len(colours) > 1:
+        others = [c["name"] for c in colours if c["id"] != current["id"]]
+        return (
+            f"It is on the screen in {current['name']} now; it also comes in {', '.join(others)}. "
+            "A named colour → change_colour. Another / different colour without naming one "
+            "(दूसरा रंग, dusra colour, koi aur colour) → next_colour. "
+            f"If they ask for {current['name']}, say it is already in {current['name']}. "
+            "A colour not listed: say which colours it comes in."
+        )
+    if current:
+        return (
+            f"On screen this frame comes only in {current['name']}. If they ask for another colour, say so "
+            "in one short sentence and offer the next frame."
+        )
+    return ""
 
 
 def find_frames(prefs: dict) -> tuple[list[dict], bool]:
@@ -163,6 +202,8 @@ class StoreFlow:
                 "variantId": result["tryon_variant_id"],
                 **{k: action[k] for k in ("price", "shape", "index", "total") if k in action},
             })
+            # A newly shown frame starts in its default colour.
+            flow_manager.state["colour"] = result["tryon_variant_id"]
         else:
             logger.warning(f"show_tryon: {sku} could not be shown: {result}")
 
@@ -284,12 +325,29 @@ class StoreFlow:
             return {"found": 0}, self.prefs_node(NO_RESULTS)
         return {"found": len(frames)}, self.show_node(frames, 0, intro=RELAXED if relaxed else None)
 
-    def show_node(self, frames: list[dict], idx: int, intro: str | None = None) -> NodeConfig:
+    def show_node(
+        self, frames: list[dict], idx: int, intro: str | None = None, colour_id: str | None = None
+    ) -> NodeConfig:
+        """Frame idx on the face. With colour_id: the same frame, just recoloured
+        (already on screen, so no try-on action; a fixed line names the colour)."""
         f = frames[idx]
-        template = FIRST_FRAME if idx == 0 else NEXT_FRAME
-        line = template.format(brand=f["brand"], name=f["name"], price=self._price(f["price"]))
-        if intro:
-            line = f"{intro} {line}"
+        if colour_id:
+            current = _current_colour(f, colour_id)
+            pre_actions = [
+                _say(f"{COLOUR_SHOWN.format(colour=current['name'] if current else '')} {ASK_NEXT}"),
+                _stage("show"),
+            ]
+        else:
+            template = FIRST_FRAME if idx == 0 else NEXT_FRAME
+            line = template.format(brand=f["brand"], name=f["name"], price=self._price(f["price"]))
+            if intro:
+                line = f"{intro} {line}"
+            pre_actions = [
+                {"type": "show_tryon", "sku": f["sku"], "price": f["price"], "shape": f["shape"],
+                 "index": idx, "total": len(frames)},
+                _say(f"{line} {ASK_NEXT}"),
+                _stage("show"),
+            ]
         return {
             "name": f"show_{idx}",
             "task_messages": [{
@@ -300,26 +358,89 @@ class StoreFlow:
                     "If they want another → next_frame. If they like it or want this one → like_frame. "
                     "If they want a different budget or style → set_preferences. If they want to stop → finish. "
                     "If they ask about this frame, answer in one short sentence from the facts above only, "
-                    "then ask 'पसंद आया, या अगला दिखाऊँ?'."
+                    "then ask 'पसंद आया, या अगला दिखाऊँ?'. "
+                    f"{_colour_facts(f, colour_id)}"
                 ),
             }],
-            "pre_actions": [
-                {"type": "show_tryon", "sku": f["sku"], "price": f["price"], "shape": f["shape"],
-                 "index": idx, "total": len(frames)},
-                _say(f"{line} {ASK_NEXT}"),
-                _stage("show"),
-            ],
+            "pre_actions": pre_actions,
             "respond_immediately": False,
             "functions": [
                 self._simple_fn("next_frame", "Show the next matching frame.", self._next_frame),
                 self._simple_fn("like_frame", "The customer likes this frame / wants it.", self._like_frame),
                 self._set_preferences_fn(),
                 self._simple_fn("finish", "The customer wants to stop.", self._finish),
+                *self._colour_fns(f, colour_id),
             ],
         }
 
     def _simple_fn(self, name: str, description: str, handler) -> FlowsFunctionSchema:
         return FlowsFunctionSchema(name=name, description=description, properties={}, required=[], handler=handler)
+
+    def _colour_fns(self, f: dict, colour_id: str | None) -> list[FlowsFunctionSchema]:
+        """change_colour (to a named colour other than the one on the face) and
+        next_colour, offered only when the frame has more than one colour."""
+        colours = tryon_colours(f["sku"])
+        current = _current_colour(f, colour_id)
+        if len(colours) < 2 or current is None:
+            return []
+        others = [c["name"] for c in colours if c["id"] != current["id"]]
+        return [
+            FlowsFunctionSchema(
+                name="change_colour",
+                description="Show the same frame on the customer's face in the colour they named.",
+                properties={"colour": {"type": "string", "enum": others}},
+                required=["colour"],
+                handler=self._change_colour,
+            ),
+            self._simple_fn(
+                "next_colour",
+                "Show the same frame in its next colour (customer asks for another colour without naming one).",
+                self._next_colour,
+            ),
+        ]
+
+    async def _change_colour(self, args: dict, flow_manager: FlowManager):
+        return await self._recolour(flow_manager, str(args.get("colour", "")))
+
+    async def _next_colour(self, args: dict, flow_manager: FlowManager):
+        return await self._recolour(flow_manager, None)
+
+    async def _recolour(self, flow_manager: FlowManager, wanted: str | None):
+        """Named colour, or None = the next one after the colour on the face."""
+        st = flow_manager.state
+        frames = st.get("frames", [])
+        # The frame on the face (the liked one is the one being shown too).
+        f = frames[min(st.get("idx", 0), len(frames) - 1)] if frames else None
+        if f is None:
+            return {"error": "No frame is on the screen"}, None
+        colours = tryon_colours(f["sku"])
+        current = _current_colour(f, st.get("colour"))
+        if current is None or len(colours) < 2:
+            return {"error": "This frame comes in one colour only"}, None
+        if wanted is None:
+            i = next(i for i, c in enumerate(colours) if c["id"] == current["id"])
+            match = colours[(i + 1) % len(colours)]
+        else:
+            match = next((c for c in colours if c["name"].lower() == wanted.strip().lower()), None)
+            if match is None:
+                return {"error": "Colour not available", "colours": [c["name"] for c in colours]}, None
+            if match["id"] == current["id"]:
+                return {"status": "already_this_colour", "colour": current["name"]}, None
+        st["colour"] = match["id"]
+        target = resolve_tryon(f["sku"])
+        logger.info(f"flow: colour {f['sku']} {current['id']} → {match['id']}")
+        await self._event({
+            "kind": "set_colour",
+            "sku": f["sku"],
+            "frameId": target["tryon_frame_id"],
+            "variantId": match["id"],
+            "colour": match["name"],
+        })
+        # Back to the try-on loop for this frame in its new colour: a liked
+        # frame in another colour is a new combination to like (or not).
+        return {"status": "colour_shown", "colour": match["name"]}, self.show_node(
+            frames, st.get("idx", 0), colour_id=match["id"]
+        )
 
     async def _next_frame(self, args: dict, flow_manager: FlowManager):
         frames = flow_manager.state.get("frames", [])
@@ -358,23 +479,37 @@ class StoreFlow:
     async def _like_frame(self, args: dict, flow_manager: FlowManager):
         frames = flow_manager.state.get("frames", [])
         f = frames[flow_manager.state.get("idx", 0)]
+        current = _current_colour(f, flow_manager.state.get("colour"))
         flow_manager.state["liked"] = f
-        await self._event({"kind": "liked", "sku": f["sku"]})
+        flow_manager.state["liked_colour"] = current["name"] if current else None
+        target = resolve_tryon(f["sku"])
+        # The heart goes on this frame in THIS colour.
+        await self._event({
+            "kind": "liked",
+            "sku": f["sku"],
+            "frameId": target["tryon_frame_id"] if target else None,
+            "variantId": current["id"] if current else None,
+        })
+        many = len(tryon_colours(f["sku"])) > 1
+        name = f"{f['name']}, {current['name']} रंग में" if current and many else f["name"]
+        colour_id = current["id"] if current else None
         return None, {
             "name": "liked",
             "task_messages": [{
                 "role": "developer",
                 "content": (
                     f"The customer liked {_frame_facts(f)} Yes to meeting an executive → wants_executive. "
-                    "Wants to keep looking → next_frame. No / done → finish."
+                    "Wants to keep looking → next_frame. No / done → finish. "
+                    f"{_colour_facts(f, colour_id)}"
                 ),
             }],
-            "pre_actions": [_say(LIKED.format(name=f["name"], price=self._price(f["price"]))), _stage("liked")],
+            "pre_actions": [_say(LIKED.format(name=name, price=self._price(f["price"]))), _stage("liked")],
             "respond_immediately": False,
             "functions": [
                 self._simple_fn("wants_executive", "Customer agrees to meet an executive.", self._wants_executive),
                 self._simple_fn("next_frame", "Show the next matching frame.", self._next_frame),
                 self._simple_fn("finish", "The customer is done.", self._finish),
+                *self._colour_fns(f, colour_id),
             ],
         }
 
@@ -406,7 +541,8 @@ class StoreFlow:
         st = flow_manager.state
         liked = st.get("liked") or {}
         prefs = st.get("prefs", {})
-        summary = f"Liked {liked.get('brand', '')} {liked.get('name', '')} ({liked.get('sku', '')})".strip()
+        colour = f", {st['liked_colour']}" if st.get("liked_colour") else ""
+        summary = f"Liked {liked.get('brand', '')} {liked.get('name', '')}{colour} ({liked.get('sku', '')})".strip()
         result = execute_tool("create_lead", {
             "name": args.get("name", ""),
             "phone": args.get("phone", ""),

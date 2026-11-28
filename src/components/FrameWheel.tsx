@@ -23,7 +23,7 @@ import { formatRupees, SHAPE_LABEL } from "@/components/voice/VoiceStageOverlay"
 import { SHOP_HDRI } from "@/lib/hdri";
 import { useTryOnStore } from "@/store/tryOnStore";
 import { useVoiceStore } from "@/store/voiceStore";
-import { useUiStore } from "@/store/uiStore";
+import { favKey, parseFavKey, useUiStore } from "@/store/uiStore";
 
 /*
  * The frame dial on the right edge of the mirror (the customer stands left).
@@ -335,12 +335,15 @@ function PreviewCanvas({
   slots,
   selectedFrameId,
   selectedVariantId,
+  pinned,
   invalidateRef,
 }: {
   L: Layout;
   slots: Slot[];
-  selectedFrameId: string;
-  selectedVariantId: string;
+  selectedFrameId: string | null;
+  selectedVariantId: string | null;
+  /** Favourites view: every entry is pinned to its hearted colour (variants[0]). */
+  pinned: boolean;
   invalidateRef: React.MutableRefObject<(() => void) | null>;
 }) {
   return (
@@ -369,7 +372,7 @@ function PreviewCanvas({
         .map((s) => {
           // The frame on the face in its chosen colour; the others in their first.
           const variant =
-            (s.frame.id === selectedFrameId && s.frame.variants.find((v) => v.id === selectedVariantId)) ||
+            (!pinned && s.frame.id === selectedFrameId && s.frame.variants.find((v) => v.id === selectedVariantId)) ||
             s.frame.variants[0];
           return (
             <PreviewBoundary key={s.idx}>
@@ -627,27 +630,40 @@ export function FrameWheel() {
   const setVariant = useTryOnStore((s) => s.setVariant);
   const frame = useTryOnStore((s) => s.selectedFrame());
 
-  // What the dial walks: every frame, or only this visit's favourites.
-  const favourites = useUiStore((s) => s.favouriteFrameIds);
+  // What the dial walks: every frame, or only this visit's favourites. A
+  // favourite is a frame IN a colour, so the favourites view has one entry
+  // per hearted combination: that frame with the hearted colour first
+  // (variants[0] — what its preview shows and what a turn to it puts on).
+  const favourites = useUiStore((s) => s.favourites);
   const favMode = useUiStore((s) => s.showFavourites);
   const favSet = useMemo(() => new Set(favourites), [favourites]);
-  const list = useMemo(
-    () => (favMode ? FRAMES.filter((f) => favSet.has(f.id)) : FRAMES),
-    [favMode, favSet],
-  );
+  // Frames with at least one hearted colour (the small heart by a name).
+  const favFrames = useMemo(() => new Set(favourites.map((k) => parseFavKey(k).frameId)), [favourites]);
+  const list = useMemo<FrameSku[]>(() => {
+    if (!favMode) return FRAMES;
+    return favourites.flatMap((key) => {
+      const { frameId, variantId } = parseFavKey(key);
+      const f = FRAMES.find((x) => x.id === frameId);
+      const v = f?.variants.find((x) => x.id === variantId);
+      return f && v ? [{ ...f, variants: [v, ...f.variants.filter((x) => x !== v)] }] : [];
+    });
+  }, [favMode, favourites]);
   const n = list.length;
   // Favourites loop only when they fill the dial (6+) without repeats.
   const wrap = !favMode || n >= FILL_DIAL;
-  const listIdx = list.findIndex((f) => f.id === selectedFrameId);
-  const selIdx = Math.max(0, listIdx);
-
-  // Frames the assistant showed / the customer liked this visit.
-  const suggestions = useVoiceStore((s) => s.suggestions);
-  const picks = useVoiceStore((s) => s.picks);
-  const liked = useMemo(
-    () => new Set(suggestions.filter((s) => picks.includes(s.sku)).map((s) => s.frameId)),
-    [suggestions, picks],
+  const listIdx = list.findIndex(
+    (f) => f.id === selectedFrameId && (!favMode || f.variants[0].id === selectedVariantId),
   );
+  const selIdx = Math.max(0, listIdx);
+  /** The combination a dial entry stands for (on the face: its current colour). */
+  const keyOf = (f: FrameSku) =>
+    favKey(
+      f.id,
+      !favMode && f.id === selectedFrameId && selectedVariantId ? selectedVariantId : f.variants[0].id,
+    );
+
+  // Frames the assistant showed this visit.
+  const suggestions = useVoiceStore((s) => s.suggestions);
   // The product the assistant put on the face, when the dial's frame is its 3D stand-in.
   const activeSku = useVoiceStore((s) => s.activeSku);
   const product = useMemo(() => {
@@ -681,6 +697,16 @@ export function FrameWheel() {
   }, []);
   useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
+  /** Put a dial entry on the face; a favourite in its hearted colour. */
+  const putOn = useCallback(
+    (f: FrameSku) => {
+      const st = useTryOnStore.getState();
+      if (f.id !== st.selectedFrameId) setFrame(f.id);
+      if (favMode && f.variants[0].id !== useTryOnStore.getState().selectedVariantId) setVariant(f.variants[0].id);
+    },
+    [favMode, setFrame, setVariant],
+  );
+
   /** Turn to an (unwrapped) dial position and put that frame on the face. */
   const commit = useCallback(
     (target: number) => {
@@ -688,10 +714,9 @@ export function FrameWheel() {
       const t = wrap ? target : Math.min(n - 1, Math.max(0, target));
       targetRef.current = t;
       animate();
-      const f = list[mod(t, n)];
-      if (f.id !== useTryOnStore.getState().selectedFrameId) setFrame(f.id);
+      putOn(list[mod(t, n)]);
     },
-    [animate, setFrame, list, n, wrap],
+    [animate, putOn, list, n, wrap],
   );
 
   // Switching between all frames and favourites (or the favourites changing)
@@ -717,28 +742,23 @@ export function FrameWheel() {
     }
     if (enteringFavRef.current && n > 0) {
       enteringFavRef.current = false;
-      setFrame(list[0].id);
+      putOn(list[0]);
     } else {
       useUiStore.getState().setShowFavourites(false);
     }
-  }, [favMode, listIdx, list, n, setFrame]);
+  }, [favMode, listIdx, list, n, putOn]);
 
-  // Frames the customer liked through the assistant are favourites too.
-  useEffect(() => {
-    if (liked.size) useUiStore.getState().addFavourites([...liked]);
-  }, [liked]);
-
-  const toggleFavourite = (frameId: string) => {
+  const toggleFavourite = (key: string) => {
     const ui = useUiStore.getState();
-    // Un-hearting the frame on the face while viewing favourites: step to a
-    // neighbouring favourite first (the store drops back to all frames when
-    // none are left).
-    if (ui.showFavourites && ui.favouriteFrameIds.includes(frameId)) {
-      const i = list.findIndex((f) => f.id === frameId);
-      const rest = list.filter((f) => f.id !== frameId);
-      if (rest.length) setFrame(rest[Math.min(Math.max(i, 0), rest.length - 1)].id);
+    // Un-hearting the combination on the face while viewing favourites: step
+    // to a neighbouring favourite first (the store drops back to all frames
+    // when none are left).
+    if (ui.showFavourites && ui.favourites.includes(key)) {
+      const i = list.findIndex((f) => keyOf(f) === key);
+      const rest = list.filter((f) => keyOf(f) !== key);
+      if (rest.length) putOn(rest[Math.min(Math.max(i, 0), rest.length - 1)]);
     }
-    ui.toggleFavourite(frameId);
+    ui.toggleFavourite(key);
   };
   const toggleFavView = () => {
     const ui = useUiStore.getState();
@@ -938,6 +958,7 @@ export function FrameWheel() {
             slots={slots}
             selectedFrameId={selectedFrameId}
             selectedVariantId={selectedVariantId}
+            pinned={favMode}
             invalidateRef={invalidateRef}
           />
 
@@ -961,7 +982,9 @@ export function FrameWheel() {
                       .filter(Boolean)
                       .join(" · "),
                   ].filter(Boolean)
-                : [`${Math.round(s.frame.fit.frameWidthMm)} mm · ${s.frame.variants.length} रंग`];
+                : favMode
+                  ? [`${s.frame.variants[0].name} · ${Math.round(s.frame.fit.frameWidthMm)} mm`]
+                  : [`${Math.round(s.frame.fit.frameWidthMm)} mm · ${s.frame.variants.length} रंग`];
             return (
               <button
                 key={s.idx}
@@ -997,7 +1020,7 @@ export function FrameWheel() {
                         under it. A favourite's heart follows the name (the
                         boxed frame has its own heart button instead). */}
                     <span className="line-clamp-2">{isProduct && product ? product.name : s.frame.name}</span>
-                    {!boxed && favSet.has(s.frame.id) ? (
+                    {!boxed && (favMode || favFrames.has(s.frame.id)) ? (
                       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 text-rose-500" fill="currentColor" aria-label="पसंद">
                         <path d={HEART} />
                       </svg>
@@ -1013,14 +1036,17 @@ export function FrameWheel() {
             );
           })}
 
-          <ColourRing
-            L={L}
-            frameId={frame.id}
-            frameIdx={selIdx}
-            variants={variants}
-            currentId={current.id}
-            onPick={setVariant}
-          />
+          {/* Colours only once a frame is on the face. */}
+          {selectedFrameId ? (
+            <ColourRing
+              L={L}
+              frameId={frame.id}
+              frameIdx={selIdx}
+              variants={variants}
+              currentId={current.id}
+              onPick={setVariant}
+            />
+          ) : null}
 
           {/* Heart in the selected box's top-right corner: outline, filled
               once the frame is a favourite. Rides with the box, and stacks
@@ -1029,12 +1055,13 @@ export function FrameWheel() {
             .filter((s) => s.sel > 0.5)
             .map((s) => {
               const grow = 1 + SELECT_GROW * s.sel;
-              const fav = favSet.has(s.frame.id);
+              const key = keyOf(s.frame);
+              const fav = favSet.has(key);
               return (
                 <button
                   key={`heart-${s.idx}`}
                   type="button"
-                  onClick={() => toggleFavourite(s.frame.id)}
+                  onClick={() => toggleFavourite(key)}
                   aria-pressed={fav}
                   aria-label={fav ? "पसंदीदा से हटाएँ" : "पसंदीदा में जोड़ें"}
                   className="pointer-events-auto absolute z-20 grid h-7 w-7 place-items-center rounded-full transition-transform active:scale-90"

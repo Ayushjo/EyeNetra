@@ -10,7 +10,8 @@ import {
   type TranscriptLine,
   type TryOnSuggestion,
 } from "@/store/voiceStore";
-import { useUiStore } from "@/store/uiStore";
+import { favKey, useUiStore } from "@/store/uiStore";
+import { useTryOnStore } from "@/store/tryOnStore";
 
 export type { TranscriptLine, TryOnSuggestion, VoiceStatus } from "@/store/voiceStore";
 
@@ -305,8 +306,27 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
               dropSeq: s.dropSeq + 1,
             }));
             onTryOnFrameRef.current?.(suggestion);
+          } else if (msg?.kind === "set_colour") {
+            // Same frame, another colour. Put that frame on first if the
+            // customer turned the dial away meanwhile (setFrame resets the colour).
+            const { frameId, variantId, sku } = msg as { frameId?: string; variantId?: string; sku?: string };
+            if (frameId && variantId) {
+              const tryOn = useTryOnStore.getState();
+              if (tryOn.selectedFrameId !== frameId) tryOn.setFrame(frameId);
+              useTryOnStore.getState().setVariant(variantId);
+              // Remember it, so tapping this frame in the strip shows the new colour.
+              set((s) => ({
+                suggestions: s.suggestions.map((x) => (x.sku === sku ? { ...x, variantId } : x)),
+              }));
+            }
           } else if (msg?.kind === "liked" && msg.sku) {
             const sku = msg.sku;
+            // Heart the combination on the face: this frame in this colour.
+            const liked = msg as { frameId?: string | null; variantId?: string | null };
+            const shown = useVoiceStore.getState().suggestions.find((x) => x.sku === sku);
+            const frameId = liked.frameId ?? shown?.frameId;
+            const variantId = liked.variantId ?? shown?.variantId;
+            if (frameId && variantId) useUiStore.getState().addFavourites([favKey(frameId, variantId)]);
             set((s) => ({
               picks: s.picks.includes(sku) ? s.picks : [...s.picks, sku],
               likeSeq: s.likeSeq + 1,

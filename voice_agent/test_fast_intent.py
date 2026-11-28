@@ -12,6 +12,7 @@ from pathlib import Path
 from fast_intent import fast_intent
 
 SHOW = {"next_frame", "like_frame", "set_preferences", "finish", "notify_staff", "recommend_lens"}
+SHOW_C = SHOW | {"change_colour", "next_colour"}
 LIKED = {"wants_executive", "next_frame", "finish", "notify_staff", "recommend_lens"}
 results = []
 
@@ -40,6 +41,16 @@ cases = [
     (LIKED, "नहीं, अभी नहीं", None),
     (LIKED, "हाँ पर पहले अगला दिखाओ", None),     # "हाँ" + next: not a clean yes … see below
     ({"record_need"}, "अगला दिखाओ", None),     # node without those functions
+    # Colours: "दूसरा रंग" is the next colour of THIS frame, never the next frame.
+    (SHOW_C, "dusra color", "next_colour"),
+    (SHOW_C, "दूसरा रंग दिखाओ", "next_colour"),
+    (SHOW_C, "koi aur colour", "next_colour"),
+    (SHOW_C, "another colour please", "next_colour"),
+    (SHOW_C, "gold color dikhao", None),          # named colour → LLM (change_colour)
+    (SHOW_C, "कौन सा रंग है?", None),              # question → LLM
+    (SHOW_C, "ये रंग पसंद है", "like_frame"),
+    (SHOW, "dusra color", None),                  # one-colour frame: LLM says so, no next frame
+    (SHOW, "दूसरा रंग दिखाओ", None),
 ]
 for avail, text, want in cases:
     got = fast_intent(text, avail)

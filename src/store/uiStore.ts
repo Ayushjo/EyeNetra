@@ -97,7 +97,8 @@ type UiState = {
    * Frames the customer hearted this visit (catalogue ids). Not saved: on a
    * shared kiosk the next customer starts with an empty list.
    */
-  favouriteFrameIds: string[];
+  /** Hearted frame + colour combinations, as favKey(frameId, variantId). */
+  favourites: string[];
   /** The dial shows only the favourites. */
   showFavourites: boolean;
   /** Live readout from the running tracker (staff panel). */
@@ -107,8 +108,8 @@ type UiState = {
   setSyncDisplay: (on: boolean) => void;
   setDetectEngine: (engine: DetectEngine) => void;
   setPaceRenderToCamera: (on: boolean) => void;
-  toggleFavourite: (frameId: string) => void;
-  addFavourites: (frameIds: string[]) => void;
+  toggleFavourite: (key: string) => void;
+  addFavourites: (keys: string[]) => void;
   setShowFavourites: (on: boolean) => void;
   setPredictFromCapture: (on: boolean) => void;
   setLowLagSmoothing: (on: boolean) => void;
@@ -118,6 +119,16 @@ type UiState = {
 // frameSync keeps its own flag (read every render); start it in step.
 setFrameSyncMode(DEFAULT_SYNC);
 
+/**
+ * A heart belongs to a frame IN a colour: the same frame in another colour is
+ * a different favourite.
+ */
+export const favKey = (frameId: string, variantId: string) => `${frameId}|${variantId}`;
+export const parseFavKey = (key: string): { frameId: string; variantId: string } => {
+  const [frameId, variantId = ""] = key.split("|");
+  return { frameId, variantId };
+};
+
 export const useUiStore = create<UiState>((set) => ({
   staffMode: false,
   inputMode: DEFAULT_INPUT_MODE,
@@ -126,7 +137,7 @@ export const useUiStore = create<UiState>((set) => ({
   lowLagSmoothing: DEFAULT_LOW_LAG,
   detectEngine: "worker-cpu",
   paceRenderToCamera: DEFAULT_PACE,
-  favouriteFrameIds: [],
+  favourites: [],
   showFavourites: false,
   trackerStats: null,
   setStaffMode: (on) => {
@@ -139,21 +150,19 @@ export const useUiStore = create<UiState>((set) => ({
     setFrameSyncMode(on);
     set({ syncDisplay: on });
   },
-  toggleFavourite: (frameId) =>
+  toggleFavourite: (key) =>
     set((s) => {
-      const has = s.favouriteFrameIds.includes(frameId);
-      const favouriteFrameIds = has
-        ? s.favouriteFrameIds.filter((id) => id !== frameId)
-        : [...s.favouriteFrameIds, frameId];
+      const has = s.favourites.includes(key);
+      const favourites = has ? s.favourites.filter((k) => k !== key) : [...s.favourites, key];
       // Nothing left to show: back to all frames.
-      return { favouriteFrameIds, showFavourites: s.showFavourites && favouriteFrameIds.length > 0 };
+      return { favourites, showFavourites: s.showFavourites && favourites.length > 0 };
     }),
-  addFavourites: (frameIds) =>
+  addFavourites: (keys) =>
     set((s) => {
-      const add = frameIds.filter((id) => !s.favouriteFrameIds.includes(id));
-      return add.length ? { favouriteFrameIds: [...s.favouriteFrameIds, ...add] } : {};
+      const add = keys.filter((k) => !s.favourites.includes(k));
+      return add.length ? { favourites: [...s.favourites, ...add] } : {};
     }),
-  setShowFavourites: (on) => set((s) => ({ showFavourites: on && s.favouriteFrameIds.length > 0 })),
+  setShowFavourites: (on) => set((s) => ({ showFavourites: on && s.favourites.length > 0 })),
   setPredictFromCapture: (on) => {
     saveFlag(PREDICT_KEY, on, DEFAULT_PREDICT_FROM_CAPTURE);
     set({ predictFromCapture: on });

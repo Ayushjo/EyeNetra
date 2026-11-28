@@ -22,7 +22,7 @@ export function E2EHarness() {
       }),
       useTryOnStore.subscribe((s, p) => {
         if (s.selectedFrameId !== p.selectedFrameId)
-          log.push({ t: performance.now(), ev: "tryon:selected", detail: s.selectedFrameId });
+          log.push({ t: performance.now(), ev: "tryon:selected", detail: s.selectedFrameId ?? "" });
       }),
     ];
     // GlassesModel reports "[EyeNetra:pivot] confirmed for <glb>" once a
