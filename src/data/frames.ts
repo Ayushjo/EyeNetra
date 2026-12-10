@@ -1,5 +1,6 @@
 import { REAL_FRAMES } from "./realFrames.generated";
 import { DOWNLOADED_FRAMES } from "./downloadedFrames";
+import { SCANNED_FRAMES } from "./scannedFrames";
 
 export type FrameVariant = {
   id: string;
@@ -65,6 +66,8 @@ export type FrameSku = {
 
 
 export const FRAMES: FrameSku[] = [
+  // Real 3D scans first, so they are easy to find in the picker.
+  ...SCANNED_FRAMES,
   {
     id: "aviator",
     name: "Aviator",
