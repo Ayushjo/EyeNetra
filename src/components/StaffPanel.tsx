@@ -39,7 +39,6 @@ export function StaffPanel() {
   const staffMode = useUiStore((s) => s.staffMode);
   const setStaffMode = useUiStore((s) => s.setStaffMode);
   const syncDisplay = useUiStore((s) => s.syncDisplay);
-  const setSyncDisplay = useUiStore((s) => s.setSyncDisplay);
   const trackingStatus = useTryOnStore((s) => s.trackingStatus);
   const fps = useTryOnStore((s) => s.fps);
   const detectEngine = useUiStore((s) => s.detectEngine);
@@ -65,17 +64,6 @@ export function StaffPanel() {
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-zinc-300">
-        <label className="inline-flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={syncDisplay}
-            onChange={(e) => setSyncDisplay(e.target.checked)}
-          />
-          Lock video to tracker
-          <span className="text-xs text-zinc-500">
-            (shows the frame each pose came from: no glasses lag; picture at tracker speed)
-          </span>
-        </label>
         <label className={`inline-flex items-center gap-2 ${syncDisplay ? "opacity-50" : ""}`}>
           <input
             type="checkbox"

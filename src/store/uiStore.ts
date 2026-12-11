@@ -146,7 +146,7 @@ export const useUiStore = create<UiState>((set) => ({
   },
   setInputMode: (mode) => set({ inputMode: mode }),
   setSyncDisplay: (on) => {
-    saveFlag(SYNC_KEY, on, DEFAULT_SYNC);
+    // Not saved: only for debugging within one page load.
     setFrameSyncMode(on);
     set({ syncDisplay: on });
   },
@@ -192,7 +192,14 @@ export const useUiStore = create<UiState>((set) => ({
  * flag. Runs after hydration so server and client render the same markup.
  */
 export function hydrateUiStore(): void {
-  const sync = readFlag(SYNC_KEY, DEFAULT_SYNC);
+  // Always locked, as in the approved try-on: an old saved "off" (51 ms / 18 px
+  // of trailing when measured) must never come back on reload.
+  const sync = DEFAULT_SYNC;
+  try {
+    localStorage.removeItem(SYNC_KEY);
+  } catch {
+    // storage blocked
+  }
   setFrameSyncMode(sync);
   useUiStore.setState({ syncDisplay: sync });
   try {

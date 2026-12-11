@@ -182,7 +182,8 @@ function Readout() {
       ? {
           label: "Glasses behind face",
           what: "how far the glasses trail your head",
-          value: noFace("0 ms"),
+          // Same camera frame for face and glasses — by design, not a measurement.
+          value: noFace("locked"),
           tone: face ? "good" : "info",
         }
       : {
