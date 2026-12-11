@@ -131,8 +131,13 @@ export function useWebcam(): UseWebcamResult {
         audio: false,
         video: {
           facingMode: "user",
-          width: { ideal: mobile ? 640 : 1280 },
-          height: { ideal: mobile ? 480 : 720 },
+          // Full HD on computers: the picture fills the screen, and 720p
+          // stretched over a Retina display looked blurred. Tracking cost is
+          // unchanged (the detector gets a ≤960 px copy). Cameras without
+          // 1080p give their nearest size.
+          width: { ideal: mobile ? 640 : 1920 },
+          height: { ideal: mobile ? 480 : 1080 },
+          frameRate: { ideal: 30 },
         },
       });
 
