@@ -43,6 +43,7 @@ The number is asked for so that we can message the customer on WhatsApp about th
 
 - To see any sky: `/?sky=clear|cloudy|fog|rain|storm&hour=0..24`, e.g. `/?sky=rain&hour=18.5`.
 - **Weather service:** Open-Meteo, no key. Its free service is for non-commercial use, so a shop needs their paid plan or another service (`src/app/api/weather/route.ts`). Without weather the sky still follows the clock.
+- **Upright or landscape:** the kiosk follows the screen by itself (turn the display in the TV's or computer's settings). Upright, the mirror is the upper part and shows the middle of the camera's picture; the dial rises from the bottom. Mount the camera the normal way (landscape), at eye height or on top of the TV. Sizes: `MIRROR_H` in `TryOnStage.tsx`, `UP_…` in `FrameWheel.tsx`.
 - **On the TV:** allow camera and microphone for the kiosk address once, so customers never see the browser's question. Typing a name needs the TV's on-screen keyboard; the number pad is our own.
 
 ## Privacy

@@ -37,8 +37,10 @@ function VoicePresence({ attract }: { attract: boolean }) {
   const reason = useFriendlyError(errorMessage);
   const label = failed ? `${reason} · ${t.phase.error}` : t.phase[phase];
   return (
+    // Only what is seen takes touches: the box is as large as the orb before it
+    // is scaled down, and upright the dial's colours are right above it.
     <div
-      className="pointer-events-auto absolute bottom-3 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center sm:bottom-4"
+      className="pointer-events-none absolute bottom-3 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center sm:bottom-4"
     >
       <div
         className={`relative origin-bottom transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -51,12 +53,12 @@ function VoicePresence({ attract }: { attract: boolean }) {
         <button
           type="button"
           onClick={() => (live ? disconnect() : connect())}
-          className="group relative block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="group pointer-events-auto relative block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           aria-label={live ? t.endChat : t.phase.off}
         >
           {/* Perf: the shader canvas animates at 60 fps inside one small
               square — the only per-frame UI work in the overlay. */}
-          <VoiceOrb className="block h-40 w-40 transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.97] sm:h-44 sm:w-44" />
+          <VoiceOrb className="pointer-events-none block h-40 w-40 transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.97] sm:h-44 sm:w-44" />
           {phase === "off" ? (
             <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <svg viewBox="0 0 24 24" className="h-6 w-6 text-white/90 drop-shadow" fill="currentColor" aria-hidden>
@@ -79,7 +81,7 @@ function VoicePresence({ attract }: { attract: boolean }) {
         <button
           type="button"
           onClick={() => setInputMode("text")}
-          className="mt-2 rounded-full bg-white/90 px-4 py-1.5 text-sm font-medium text-zinc-900 shadow-sm backdrop-blur transition hover:bg-white"
+          className="pointer-events-auto mt-2 rounded-full bg-white/90 px-4 py-1.5 text-sm font-medium text-zinc-900 shadow-sm backdrop-blur transition hover:bg-white"
         >
           {t.typeInstead}
         </button>
@@ -146,7 +148,7 @@ function TextModeError() {
   const reason = useFriendlyError(errorMessage);
   if (phase !== "error" && !errorMessage) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[7.5rem] z-50 flex justify-center px-3 sm:bottom-[8.5rem]">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[7.5rem] z-50 flex justify-center px-3 sm:bottom-[8.5rem] portrait:bottom-[34rem]">
       <span
         className="rounded-full bg-rose-50/95 px-3 py-1 text-xs font-medium text-rose-700 shadow-sm"
       >
@@ -177,7 +179,7 @@ function FrameDrop() {
   return (
     <div
       key={`flash-${seq}`}
-      className="face-flash pointer-events-none absolute left-1/2 top-[38%] z-30 h-[55%] w-[45%] -translate-x-1/2 -translate-y-1/2 rounded-[50%]"
+      className="face-flash pointer-events-none absolute left-1/2 top-[38%] z-30 h-[55%] w-[45%] portrait:top-[30%] portrait:h-[40%] portrait:w-[62%] -translate-x-1/2 -translate-y-1/2 rounded-[50%]"
       style={{ boxShadow: "0 0 70px 26px rgba(255,255,255,0.45), inset 0 0 50px 18px rgba(255,255,255,0.30)" }}
     />
   );
@@ -188,7 +190,7 @@ function LikeBurst() {
   const seq = usePulse(useVoiceStore((s) => s.likeSeq), 1500);
   if (!seq) return null;
   return (
-    <div key={seq} className="pointer-events-none absolute left-1/2 top-[45%] z-40">
+    <div key={seq} className="pointer-events-none absolute left-1/2 top-[45%] z-40 portrait:top-[36%]">
       <HeartIcon className="like-float h-7 w-7 text-rose-400 drop-shadow" />
     </div>
   );
@@ -219,7 +221,7 @@ export function VoiceStageOverlay() {
     <div className="pointer-events-none absolute inset-0 z-40 select-none">
       {/* Soft vignette so captions, strip and the controls stay legible. */}
       <div
-        className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/45 to-transparent ${textMode ? "h-64" : "h-44"}`}
+        className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/45 to-transparent ${textMode ? "h-64 portrait:h-44" : "h-44"}`}
       />
       <FrameDrop />
       <LikeBurst />

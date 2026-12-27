@@ -202,7 +202,7 @@ export function Onboarding({ opening }: { opening: boolean }) {
       <Sky weather={weather} minute={minute} />
       <div className={`absolute inset-0 flex flex-col items-center px-8 text-center ${ink}`}>
         {/* The assistant keeps its place; only the words under it change. */}
-        <VoiceOrb className="mt-[3.5rem] block h-[21rem] w-[21rem] shrink-0" look={step === "start" ? "listening" : undefined} />
+        <VoiceOrb className="mt-[3.5rem] block portrait:mt-[17rem] h-[21rem] w-[21rem] shrink-0" look={step === "start" ? "listening" : undefined} />
         <p className={`h-6 shrink-0 text-base ${soft}`} aria-live="polite">
           {step === "start"
             ? `${t.dayPart[part]}${known ? ` · ${Math.round(weather.tempC)}° ${t.sky[kind](part)}` : ""}`
@@ -210,7 +210,7 @@ export function Onboarding({ opening }: { opening: boolean }) {
         </p>
         <h1
           key={`${step}-${seq}-${broken}`}
-          className="hint-in mt-3 max-w-[62rem] text-[2.6rem] font-semibold leading-tight tracking-tight"
+          className="hint-in mt-3 max-w-[62rem] text-[2.6rem] font-semibold leading-tight tracking-tight text-balance"
           aria-live="polite"
         >
           {headline}
@@ -262,7 +262,7 @@ export function Onboarding({ opening }: { opening: boolean }) {
         ) : null}
 
         {step === "start" ? (
-          <p className={`absolute inset-x-8 bottom-6 text-sm ${soft}`}>
+          <p className={`absolute inset-x-8 bottom-6 text-sm text-balance portrait:bottom-[8rem] ${soft}`}>
             {inputMode === "voice" ? `${t.micNotice} ` : null}
             {t.cameraNotice}
           </p>

@@ -5,6 +5,7 @@ import type { FrameSku, FrameVariant } from "@/data/frames";
 import { dialEntries, formatRupees, type DialEntry } from "@/data/products";
 import { FrameGlyph } from "@/components/voice/FrameGlyph";
 import { FramePreviews } from "@/components/kiosk/FramePreviews";
+import { usePortrait } from "@/hooks/usePortrait";
 import { useStrings } from "@/lib/strings";
 import { useKioskStore } from "@/store/kioskStore";
 import { useTryOnStore } from "@/store/tryOnStore";
@@ -22,6 +23,10 @@ import { favKey, parseFavKey, useUiStore } from "@/store/uiStore";
  * colours of the frame on the face sit on a smaller inner ring, each named.
  * Drag up/down, scroll, or tap a frame to turn the dial; the assistant turns
  * it too.
+ *
+ * On an upright screen the same dial rises from the bottom edge instead: the
+ * frames run left to right along its top, each with its name under it, and
+ * the colours sit on the inner ring below the selected frame.
  *
  * Sizes below are for a 1408 × 792 screen; L.k scales them with the screen
  * (1rem = 16 px × k, globals.css "Kiosk").
@@ -73,6 +78,14 @@ const SELECT_SHIFT = 40;
 const SELECT_GROW = 0.12;
 /** Angle between neighbouring colours on the inner ring. */
 const COLOUR_STEP = 0.5;
+/** Upright dial (px, from the panel's bottom edge): the frames' ring and the colours' ring at their top. */
+const UP_RING_Y = 362;
+const UP_COLOUR_Y = 222;
+/** Upright: rim above the frames' ring, card size, its step up, the gap between colours. */
+const UP_RIM = 75;
+const UP_BOX = { w: 180, h: 146 };
+const UP_SHIFT = 24;
+const UP_COLOUR_GAP = 84;
 const mod = (i: number, n: number) => ((i % n) + n) % n;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -92,8 +105,10 @@ type Layout = {
   H: number;
   /** Screen scale: 1 on a 1408 × 792 screen. */
   k: number;
-  /** Disc radius. */
-  R: number;
+  /** Upright screen: the disc rises from the bottom edge. */
+  up: boolean;
+  /** Radius of the drawn disc. */
+  disc: number;
   /** Radius the frames sit on (inside the disc, near its edge). */
   Ri: number;
   /** Colour track radius. */
@@ -101,11 +116,47 @@ type Layout = {
   cx: number;
   cy: number;
   frameW: number;
+  /** Angle between neighbouring frames, and how far a finger moves for one (px). */
+  step: number;
+  stepPx: number;
+  /** Angle between neighbouring colours, and how far along the ring they slide in. */
+  colourStep: number;
+  colourSlide: number;
   /** Name/details width: fits between a frame and the colours. */
   labelW: number;
-  /** Size of the selection box. */
-  box: { w: number; h: number };
+  /** Size of the selection box, and where its frame's centre is in it. */
+  box: { w: number; h: number; x: number; y: number };
 };
+
+/** The upright dial: a wide disc whose top shows above the bottom edge. */
+function computeUprightLayout(panelW: number, panelH: number, k: number): Layout {
+  const W = panelW / k;
+  const H = panelH / k;
+  const frameW = 104;
+  // Five frames across, on a gentle curve.
+  const gap = W / 4.9;
+  const Ri = Math.max(600, W * 0.8);
+  const cy = H - UP_RING_Y + Ri;
+  const r = cy - (H - UP_COLOUR_Y);
+  return {
+    W: panelW,
+    H: panelH,
+    k,
+    up: true,
+    disc: (Ri + UP_RIM) * k,
+    Ri: Ri * k,
+    r: r * k,
+    cx: panelW / 2,
+    cy: cy * k,
+    frameW: frameW * k,
+    step: Math.asin(gap / Ri),
+    stepPx: gap * k,
+    colourStep: UP_COLOUR_GAP / r,
+    colourSlide: 122 / r,
+    labelW: (UP_BOX.w - BOX_PAD * 2) * k,
+    box: { w: UP_BOX.w * k, h: UP_BOX.h * k, x: (UP_BOX.w / 2) * k, y: (BOX_PAD + frameW * 0.31) * k },
+  };
+}
 
 function computeLayout(panelW: number, panelH: number, k: number): Layout {
   const W = panelW / k;
@@ -132,19 +183,25 @@ function computeLayout(panelW: number, panelH: number, k: number): Layout {
     W: panelW,
     H: panelH,
     k,
-    R: R * k,
+    up: false,
+    disc: R * DISC_DRAW * k,
     Ri: Ri * k,
     r: r * k,
     cx: cx * k,
     cy: cy * k,
     frameW: frameW * k,
+    step: STEP,
+    stepPx: R * k * Math.sin(STEP),
+    colourStep: COLOUR_STEP,
+    colourSlide: COLOUR_SLIDE_RAD,
     labelW: labelW * k,
-    box: { w: boxW * k, h: boxH * k },
+    box: { w: boxW * k, h: boxH * k, x: (BOX_PAD + frameW / 2) * k, y: (boxH / 2) * k },
   };
 }
 
-/** Point on a ring; theta 0 = left-most point, positive = downward. */
+/** Point on a ring; theta 0 = left-most point, positive = downward (upright: top-most, rightward). */
 function onRing(L: Layout, radius: number, theta: number) {
+  if (L.up) return { x: L.cx + radius * Math.sin(theta), y: L.cy - radius * Math.cos(theta) };
   return { x: L.cx - radius * Math.cos(theta), y: L.cy + radius * Math.sin(theta) };
 }
 
@@ -179,20 +236,21 @@ function slotsAt(L: Layout, pos: number, picked: number, list: DialEntry[], wrap
     const d = idx - pos;
     const ad = Math.abs(d);
     if (ad > 2.6) continue;
-    const { x, y } = onRing(L, L.Ri, d * STEP);
+    const { x, y } = onRing(L, L.Ri, d * L.step);
     const sel = picked * clamp01(1 - ad / 0.55);
     out.push({
       idx,
       entry: list[mod(idx, list.length)],
-      // The selected frame steps out: a little left of the ring, a little bigger.
-      x: x - SELECT_SHIFT * L.k * sel,
-      y,
+      // The selected frame steps out: a little off the ring, a little bigger.
+      x: x - (L.up ? 0 : SELECT_SHIFT) * L.k * sel,
+      y: y - (L.up ? UP_SHIFT : 0) * L.k * sel,
       w: L.frameW * (1 - 0.16 * Math.min(ad, 2)) * (1 + SELECT_GROW * sel),
       // All five on screen are 3D; only frames turning in/out past them
       // fall back to the line drawing.
       model: clamp01((2.6 - ad) / 0.3),
       glyph: clamp01((ad - 2.3) / 0.3),
-      opacity: 1 - 0.35 * Math.max(0, ad - 1),
+      // Upright the outermost are gone before the screen's edge.
+      opacity: (1 - 0.35 * Math.max(0, ad - 1)) * (L.up ? clamp01((2.6 - ad) / 0.5) : 1),
       sel,
     });
   }
@@ -281,7 +339,7 @@ function ColourRing({
     const old = shownRef.current;
     const enter = enterRef.current;
     const op0 = old.variants.map((_, i) => (enter ? enterEased(enter, i, t0) : 1));
-    const off0 = old.variants.map((_, i) => (enter ? enter.dir * COLOUR_SLIDE_RAD * (1 - op0[i]) : 0));
+    const off0 = old.variants.map((_, i) => (enter ? enter.dir * L.colourSlide * (1 - op0[i]) : 0));
     leavingRef.current = [
       ...leavingRef.current.filter((l) => leaveEnd(l) > t0),
       ...(old.variants.length > 1 && op0.some((o) => o > 0.02) ? [{ ...old, dir, t0, op0, off0 }] : []),
@@ -312,7 +370,7 @@ function ColourRing({
   }, [frameId, variants, currentId]);
   useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
-  const baseTheta = (i: number, n: number) => (i - (n - 1) / 2) * COLOUR_STEP;
+  const baseTheta = (i: number, n: number) => (i - (n - 1) / 2) * L.colourStep;
 
   const swatch = (
     v: FrameVariant,
@@ -365,7 +423,7 @@ function ColourRing({
           return swatch(
             v,
             `${l.frameId}-${l.t0}-${v.id}-out`,
-            baseTheta(i, l.variants.length) + l.off0[i] - l.dir * COLOUR_SLIDE_RAD * eased,
+            baseTheta(i, l.variants.length) + l.off0[i] - l.dir * L.colourSlide * eased,
             l.op0[i] * (1 - eased),
             v.id === l.currentId,
             false,
@@ -379,7 +437,7 @@ function ColourRing({
             let opacity = 1;
             if (enter) {
               const eased = enterEased(enter, i, now);
-              theta += enter.dir * COLOUR_SLIDE_RAD * (1 - eased);
+              theta += enter.dir * L.colourSlide * (1 - eased);
               opacity = eased;
             }
             return swatch(v, `${frameId}-${v.id}`, theta, opacity, v.id === currentId, true);
@@ -394,7 +452,7 @@ function ColourRing({
         let opacity = 1;
         if (enter) {
           const eased = enterEased(enter, ai, now);
-          theta += enter.dir * COLOUR_SLIDE_RAD * (1 - eased);
+          theta += enter.dir * L.colourSlide * (1 - eased);
           opacity = eased;
         }
         const { x, y } = onRing(L, L.r, theta);
@@ -422,6 +480,7 @@ const HEART =
 
 export function FrameWheel() {
   const t = useStrings();
+  const portrait = usePortrait();
   const boxRef = useRef<HTMLDivElement>(null);
   const discRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ W: 0, H: 0, k: 1 });
@@ -550,31 +609,33 @@ export function FrameWheel() {
     animate();
   }, [selIdx, listIdx, n, wrap, animate]);
 
-  const L = useMemo(() => computeLayout(size.W, size.H, size.k), [size]);
+  const L = useMemo(
+    () => (portrait ? computeUprightLayout : computeLayout)(size.W, size.H, size.k),
+    [size, portrait],
+  );
   const slots = useMemo(
     () => (size.W > 0 && n > 0 ? slotsAt(L, pos, picked, list, wrap) : []),
     [L, pos, picked, size.W, list, n, wrap],
   );
-  const stepPx = L.R * Math.sin(STEP);
 
-  // Drag to turn: vertical movement, one frame per frame spacing. Before a
+  // Drag to turn: along the edge the dial sits on, one frame per frame spacing. Before a
   // first frame is chosen it only looks through them; after that, turning
   // puts the frame in the box on the face.
-  const drag = useRef<{ y: number; pos: number; id: number; active: boolean } | null>(null);
+  const drag = useRef<{ at: number; pos: number; id: number; active: boolean } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
-    drag.current = { y: e.clientY, pos: posRef.current, id: e.pointerId, active: false };
+    drag.current = { at: L.up ? e.clientX : e.clientY, pos: posRef.current, id: e.pointerId, active: false };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const dy = e.clientY - d.y;
-    if (!d.active && Math.abs(dy) > 8 * L.k) {
+    const moved = (L.up ? e.clientX : e.clientY) - d.at;
+    if (!d.active && Math.abs(moved) > 8 * L.k) {
       d.active = true;
       draggingRef.current = true;
       discRef.current?.setPointerCapture(d.id);
     }
     if (d.active) {
-      posRef.current = d.pos - dy / stepPx;
+      posRef.current = d.pos - moved / L.stepPx;
       setPos(posRef.current);
       invalidateRef.current?.();
     }
@@ -621,7 +682,11 @@ export function FrameWheel() {
       // overflow-clip, not -hidden: a hidden overflow can still be scrolled
       // (focus / scrollIntoView on a button near the edge slid the whole
       // dial sideways); clip can't scroll at all.
-      className="pointer-events-none absolute bottom-0 right-0 top-0 z-[45] w-[clamp(21rem,38%,30rem)] touch-none select-none overflow-clip"
+      // Upright the assistant and its controls stand on the disc, so there
+      // the dial is under the overlay.
+      className={`pointer-events-none absolute bottom-0 right-0 touch-none select-none overflow-clip ${
+        portrait ? "left-0 z-[35] h-[29rem]" : "top-0 z-[45] w-[clamp(21rem,38%,30rem)]"
+      }`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
@@ -642,10 +707,10 @@ export function FrameWheel() {
             ref={discRef}
             className="pointer-events-auto absolute rounded-full"
             style={{
-              left: L.cx - L.R * DISC_DRAW,
-              top: L.cy - L.R * DISC_DRAW,
-              width: L.R * DISC_DRAW * 2,
-              height: L.R * DISC_DRAW * 2,
+              left: L.cx - L.disc,
+              top: L.cy - L.disc,
+              width: L.disc * 2,
+              height: L.disc * 2,
               boxShadow: "0 12px 48px rgba(0,0,0,0.35)",
             }}
           >
@@ -683,8 +748,8 @@ export function FrameWheel() {
                 className="pointer-events-none absolute rounded-2xl bg-white/90 shadow-[0_8px_28px_rgba(0,0,0,0.35)] ring-1 ring-white"
                 style={{
                   // Same proportions as the frame inside it, grown with it.
-                  left: s.x - (BOX_PAD * L.k + L.frameW / 2) * (1 + SELECT_GROW * s.sel),
-                  top: s.y - (L.box.h * (1 + SELECT_GROW * s.sel)) / 2,
+                  left: s.x - L.box.x * (1 + SELECT_GROW * s.sel),
+                  top: s.y - L.box.y * (1 + SELECT_GROW * s.sel),
                   width: L.box.w * (1 + SELECT_GROW * s.sel),
                   height: L.box.h * (1 + SELECT_GROW * s.sel),
                   opacity: s.sel * s.opacity,
@@ -751,6 +816,8 @@ export function FrameWheel() {
             const { frame, product } = s.entry;
             const h = Math.max(s.w * 0.5, 40 * L.k);
             const boxed = s.sel > 0.5;
+            // Upright, a name on the ring keeps to its own share of it.
+            const labelW = L.up && !boxed ? L.stepPx * 0.8 : L.labelW;
             const shown = suggestions.findLast((x) => x.frameId === frame.id);
             const details = !boxed
               ? []
@@ -767,8 +834,14 @@ export function FrameWheel() {
                 onClick={() => commit(s.idx, true)}
                 aria-pressed={boxed}
                 aria-label={product?.name ?? frame.name}
-                className="pointer-events-auto absolute flex items-center text-left"
-                style={{
+                className={`pointer-events-auto absolute flex items-center ${L.up ? "flex-col text-center" : "text-left"}`}
+                style={L.up ? {
+                  left: s.x - labelW / 2,
+                  top: s.y - h / 2 - 4 * L.k,
+                  width: labelW,
+                  opacity: s.opacity,
+                  rowGap: 4 * L.k,
+                } : {
                   left: s.x - s.w / 2 - 4 * L.k,
                   top: s.y - h / 2 - 4 * L.k,
                   height: h + 8 * L.k,
@@ -776,7 +849,7 @@ export function FrameWheel() {
                   columnGap: (LABEL_GAP - 4) * L.k,
                 }}
               >
-                <span className="relative block shrink-0" style={{ width: s.w + 8 * L.k, height: s.w * 0.5 }}>
+                <span className="relative block shrink-0" style={{ width: s.w + 8 * L.k, height: L.up ? h + 4 * L.k : s.w * 0.5 }}>
                   {s.glyph > 0 ? (
                     <FrameGlyph
                       shape={shapeOf(frame)}
@@ -786,9 +859,9 @@ export function FrameWheel() {
                   ) : null}
                 </span>
                 <span
-                  className="flex flex-col gap-0.5"
+                  className={`flex flex-col gap-0.5 ${L.up ? "items-center" : ""}`}
                   // The lowest name wraps early: the My picks heart is beside it.
-                  style={{ width: s.y > L.H * 0.8 ? 88 * L.k : L.labelW }}
+                  style={{ width: !L.up && s.y > L.H * 0.8 ? 88 * L.k : labelW }}
                 >
                   <span
                     className={`flex items-center gap-1.5 leading-tight ${
@@ -806,7 +879,7 @@ export function FrameWheel() {
                     ) : null}
                   </span>
                   {details.map((line, i) => (
-                    <span key={i} className="truncate text-xs leading-snug text-zinc-500">
+                    <span key={i} className="max-w-full truncate text-xs leading-snug text-zinc-500">
                       {line}
                     </span>
                   ))}
@@ -847,9 +920,9 @@ export function FrameWheel() {
                   aria-label={t.like}
                   className="pointer-events-auto absolute z-20 grid h-7 w-7 place-items-center rounded-full before:absolute before:-inset-2.5 transition-transform active:scale-90"
                   style={{
-                    // Box: left = x − (pad + frameW/2)·grow, width = box.w·grow.
-                    left: s.x - (BOX_PAD * L.k + L.frameW / 2) * grow + L.box.w * grow - (HEART_SIZE + 4) * L.k,
-                    top: s.y - (L.box.h * grow) / 2 + 4 * L.k,
+                    // Box: left = x − box.x·grow, width = box.w·grow.
+                    left: s.x - L.box.x * grow + L.box.w * grow - (HEART_SIZE + 4) * L.k,
+                    top: s.y - L.box.y * grow + 4 * L.k,
                     opacity: s.sel * s.opacity,
                   }}
                 >

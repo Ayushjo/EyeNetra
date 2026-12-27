@@ -94,7 +94,9 @@ export function TextComposer() {
           e.preventDefault();
           submit(draft);
         }}
-        className="pointer-events-auto flex w-full max-w-xl items-center gap-2 rounded-full bg-white/90 p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.28)] ring-1 ring-black/5 backdrop-blur-md"
+        // Upright there is no room beside it: it sits between the talk/type
+        // switch and the My picks heart.
+        className="pointer-events-auto flex w-full max-w-xl items-center gap-2 portrait:ml-[12rem] portrait:mr-[4rem] portrait:w-auto portrait:max-w-none portrait:self-stretch rounded-full bg-white/90 p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.28)] ring-1 ring-black/5 backdrop-blur-md"
       >
         {/* The assistant's state: thinking = a pulsing ring and a slightly
             larger orb (replaces the old typing dots); replying = it moves. */}

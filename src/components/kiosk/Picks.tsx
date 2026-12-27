@@ -6,6 +6,7 @@ import { formatRupees, type Product } from "@/data/products";
 import { FramePreviews } from "@/components/kiosk/FramePreviews";
 import { HeartIcon, PillButton } from "@/components/kiosk/ui";
 import { resetVisit } from "@/lib/resetVisit";
+import { usePortrait } from "@/hooks/usePortrait";
 import { useStrings } from "@/lib/strings";
 import { useKioskStore } from "@/store/kioskStore";
 import { useTryOnStore } from "@/store/tryOnStore";
@@ -46,8 +47,8 @@ function usePicks(products: Product[]) {
 const CARD_W = 18.5;
 const FRAME_W = 7;
 const GAP = 0.75;
-/** Rows on screen before the cards scroll. */
-const ROWS = 4;
+/** Cards beside each other, and rows on screen before they scroll. */
+const GRID = { landscape: { cols: 3, rows: 4 }, portrait: { cols: 2, rows: 7 } };
 
 /**
  * The hearted frames, on the same white card as the dial's selected frame:
@@ -59,7 +60,8 @@ function PickCards({ codes }: { codes: boolean }) {
   const rem = useRem();
   const products = useKioskStore((s) => s.products);
   const picks = usePicks(products);
-  const cols = picks.length === 4 ? 2 : Math.min(3, picks.length);
+  const grid = GRID[usePortrait() ? "portrait" : "landscape"];
+  const cols = picks.length === 4 ? 2 : Math.min(grid.cols, picks.length);
   const cardH = codes ? 6.75 : 6;
   const heightOf = (rows: number) => rows * (cardH + GAP) - GAP;
   const W = (cols * (CARD_W + GAP) - GAP) * rem;
@@ -85,7 +87,7 @@ function PickCards({ codes }: { codes: boolean }) {
     <div
       className="shrink-0 touch-pan-y overflow-y-auto overflow-x-hidden rounded-2xl [scrollbar-width:none]"
       // Half a card more when there are too many: it shows that they scroll.
-      style={{ maxHeight: `${heightOf(ROWS) + (picks.length > ROWS * 3 ? cardH / 2 : 0)}rem` }}
+      style={{ maxHeight: `${heightOf(grid.rows) + (picks.length > grid.rows * grid.cols ? cardH / 2 : 0)}rem` }}
     >
       <div className="relative" style={{ width: W, height: H }}>
         {picks.map(({ key, frame, variant, product }, i) => {

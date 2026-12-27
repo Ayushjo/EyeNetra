@@ -102,11 +102,15 @@ body {
 /* ===== Kiosk ===============================================================
    The screens are drawn for 1408 × 792 and sized in rem; 1rem follows the TV
    (16 px there, 22 px at full HD, 44 px at 4K), so the whole design grows
-   evenly and looks the same on every size. */
+   evenly and looks the same on every size. Upright it is the same drawing
+   turned: 792 × 1408, so text and buttons keep their size. */
 html:has(.kiosk) {
   font-size: max(9px, min(100vw / 88, 100dvh / 49.5));
   overflow: hidden;
   overscroll-behavior: none;
+}
+@media (orientation: portrait) {
+  html:has(.kiosk) { font-size: max(9px, min(100vw / 49.5, 100dvh / 88)); }
 }
 .kiosk {
   touch-action: manipulation;

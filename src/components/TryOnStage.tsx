@@ -17,6 +17,7 @@ import { useLightEstimate } from "@/hooks/useLightEstimate";
 import { useAutoFitCalibration } from "@/hooks/useAutoFitCalibration";
 import { useEarTracking } from "@/hooks/useEarTracking";
 import { useFitProfileHydration } from "@/hooks/useFitProfileHydration";
+import { usePortrait } from "@/hooks/usePortrait";
 import { useWebcam } from "@/hooks/useWebcam";
 import { detectCapabilities } from "@/lib/capabilities";
 import { useStrings } from "@/lib/strings";
@@ -28,10 +29,15 @@ const TryOnCanvas = dynamic(
   { ssr: false },
 );
 
+/** Upright: the mirror's height, down to behind the dial's rim (FrameWheel). */
+const MIRROR_H = "(100dvh - 21rem)";
+
 /**
  * The mirror: camera, glasses, the dial and the assistant, as large as the
  * screen allows at the camera's aspect ratio (landmarks ↔ pixels stay 1:1 —
- * no cover crop). My picks, the staff screen and the idle
+ * the picture itself is never cropped). On an upright screen the mirror is the
+ * upper part and shows the middle of that picture, which runs out past both
+ * sides; the dial and the assistant are below. My picks, the staff screen and the idle
  * question open over it. The assistant's questions come first and cover the
  * whole screen; the camera is off until they are done.
  */
@@ -39,6 +45,7 @@ export function TryOnStage() {
   const stageRef = useRef<HTMLDivElement>(null);
   const { status, errorMessage, videoRef, start, stop } = useWebcam();
   const t = useStrings();
+  const portrait = usePortrait();
   const view = useKioskStore((s) => s.view);
   const step = useKioskStore((s) => s.step);
   const capabilities = useTryOnStore((s) => s.capabilities);
@@ -89,6 +96,8 @@ export function TryOnStage() {
   const stageAspect =
     videoWidth > 0 && videoHeight > 0 ? videoWidth / videoHeight : 4 / 3;
 
+  const coverW = `max(100vw - 2rem, ${MIRROR_H} * ${stageAspect})`;
+
   const mirrorOn = status === "ready" && !webglBlocked && step === "mirror";
   // Asked to open, nothing to see yet: the assistant stays on screen.
   const opening =
@@ -104,26 +113,63 @@ export function TryOnStage() {
         onContextMenu={(e) => e.preventDefault()}
       >
         <div
-          id="tryon-stage"
-          ref={stageRef}
           className="relative overflow-hidden rounded-3xl bg-zinc-900 shadow-2xl ring-1 ring-white/10"
-          style={{
-            aspectRatio: `${stageAspect}`,
-            // As large as the screen allows: full width, or full height (less
-            // the padding) — whichever binds first.
-            width: `min(100%, calc((100dvh - 2rem) * ${stageAspect}))`,
-          }}
+          style={
+            portrait
+              ? { width: "100%", height: "100%" }
+              : {
+                  aspectRatio: `${stageAspect}`,
+                  // As large as the screen allows: full width, or full height (less
+                  // the padding) — whichever binds first.
+                  width: `min(100%, calc((100dvh - 2rem) * ${stageAspect}))`,
+                }
+          }
         >
-          {/* Always mounted so getUserMedia can attach before ready UI. */}
-          <WebcamFeed
-            videoRef={videoRef}
-            className={`absolute inset-0 ${status === "ready" ? "" : "invisible"}`}
-          />
+          {/* The window onto the picture: all of it, or upright its middle. */}
+          <div
+            className={`absolute inset-x-0 top-0 overflow-hidden ${portrait ? "" : "bottom-0"}`}
+            style={portrait ? { height: `calc(${MIRROR_H})` } : undefined}
+          >
+            <div
+              id="tryon-stage"
+              ref={stageRef}
+              className={portrait ? "absolute" : "absolute inset-0"}
+              style={
+                portrait
+                  ? {
+                      // Covers the window at the camera's own shape, centred.
+                      aspectRatio: `${stageAspect}`,
+                      width: coverW,
+                      left: `calc((100% - ${coverW}) / 2)`,
+                      top: `calc((${MIRROR_H} - ${coverW} / ${stageAspect}) / 2)`,
+                    }
+                  : undefined
+              }
+            >
+              {/* Always mounted so getUserMedia can attach before ready UI. */}
+              <WebcamFeed
+                videoRef={videoRef}
+                className={`absolute inset-0 ${status === "ready" ? "" : "invisible"}`}
+              />
+              {mirrorOn ? (
+                <>
+                  <LandmarkOverlay />
+                  <TryOnCanvas />
+                </>
+              ) : null}
+            </div>
+          </div>
+          {/* Upright: the picture fades out under the dial. Reaches just past
+              its end, so no line shows there. */}
+          {portrait ? (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-30 bg-gradient-to-t from-zinc-900 from-10% to-transparent"
+              style={{ top: `calc(${MIRROR_H} - 6.5rem)`, height: "6.75rem" }}
+            />
+          ) : null}
 
           {mirrorOn ? (
             <>
-              <LandmarkOverlay />
-              <TryOnCanvas />
               <FramingHint />
               <VoiceStageOverlay />
               {/* Out of sight behind the picks, whose cards look like its own. */}
