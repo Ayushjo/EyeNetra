@@ -4,7 +4,7 @@ fast_intent.py — answer the obvious turns without waiting for the LLM.
 Measured end to end (e2e_customer.py, 17 Nov): Gemini 2.5 Flash takes
 1.0–1.4 s per turn even when all it does is pick "next_frame" for
 "अगला दिखाओ". Most turns in the try-on loop are exactly that: next / like /
-yes-to-executive. Here they are matched deterministically, gated by the
+show-the-staff, or one of the mirror's quick answers. Here they are matched deterministically, gated by the
 functions the current flow node actually offers, and anything that is not
 an unambiguous match (questions, negations, mixed intents) still goes to the
 LLM. Precision over recall: a miss costs one second, a wrong action costs
@@ -25,8 +25,6 @@ _LIKE = re.compile(
     r"पसंद\s*(?:है|आया|आ\s*गया|हैं)|अच्छा\s*(?:है|लग)|अच्छी\s*(?:है|लग)|बढ़िया\s*है|यही\s*(?:लूँगा|लूंगा|लेंगे|लूँगी|लूंगी|चाहिए|वाला)|ये\s*(?:वाला\s*)?(?:लूँगा|लूंगा|लेंगे|ले\s*लेंगे)|फ़ाइनल|फाइनल|\bpasand\s*(?:hai|aaya|aya)\b|\b(?:accha|achha|acha)\s*(?:hai|lag)\b|\byahi\b|\bfinal\b|\bi\s*like\b",
     re.I,
 )
-_YES = re.compile(r"^(?:हाँ|हां|हा|जी\s*हाँ|जी\s*हां|हाँ\s*जी|हां\s*जी|ज़रूर|जरूर|ठीक\s*है|बिल्कुल|ओके|yes|haan|han|ji|ok|okay|sure|zaroor)(?=[\s।,.!]|$)", re.I)
-# (\b fails after Devanagari vowel signs like "ँ": they are not \w characters.)
 _COLOUR = re.compile(r"रंग|कलर|\bcolou?rs?\b|\brang\b|\bshade\b", re.I)
 # "Another colour" without naming one. Bare "और" is left out on purpose:
 # "और gold में?" names a colour and goes to the LLM.
@@ -35,11 +33,49 @@ _OTHER = re.compile(
     r"\bkoi\s*aur\b|\baur\s*koi\b|\bnext\b|\banother\b|\bother\b|\bdifferent\b",
     re.I,
 )
-_EXEC = re.compile(r"बात\s*करवा|बात\s*करा|बुला|executive|एग्ज़?ीक्यूटिव|एक्ज़?ीक्यूटिव|baat\s*kar", re.I)
+_STAFF = re.compile(r"\bstaff\b|स्टाफ़?|बात\s*करवा|बात\s*करा|बुला|executive|एग्ज़?ीक्यूटिव|एक्ज़?ीक्यूटिव|baat\s*kar", re.I)
+
+# The mirror's quick answers (src/lib/strings.ts `chips`), word for word: one
+# touch always does the same thing, without waiting for the LLM.
+CHIPS: dict[str, tuple[str, dict]] = {
+    label: call
+    for call, labels in [
+        (("record_need", {"need": "eyeglasses"}),
+         ["चश्मा चाहिए", "फ्रेम दिखाइए", "और फ्रेम दिखाओ", "i need glasses", "show me frames", "show more frames"]),
+        (("record_need", {"need": "sunglasses"}),
+         ["sunglasses चाहिए", "sunglasses दिखाइए", "i need sunglasses", "show me sunglasses"]),
+        (("record_need", {"need": "eye_test"}), ["आँखों की जाँच", "eye test"]),
+        (("record_need", {"need": "browsing"}), ["बस देख रहे हैं", "just looking"]),
+        (("set_preferences", {"max_price": 1000}), ["₹1,000 तक", "under ₹1,000"]),
+        (("set_preferences", {"max_price": 2000}), ["₹2,000 तक", "under ₹2,000"]),
+        (("set_preferences", {"max_price": 5000}), ["₹5,000 तक", "under ₹5,000"]),
+        (("set_preferences", {"any_budget": True}), ["बजट कोई भी", "any budget"]),
+        (("set_preferences", {"shape": "round"}), ["गोल फ्रेम", "गोल वाला दिखाओ", "round frames", "show round ones"]),
+        (("set_preferences", {"shape": "aviator"}), ["aviator"]),
+        (("change_budget", {}), ["बजट बढ़ाओ", "change budget"]),
+        (("next_frame", {}), ["अगला दिखाओ", "और दिखाओ", "show next", "show more"]),
+        (("like_frame", {}), ["ये पसंद है", "i like this"]),
+        (("show_again", {}), ["शुरू से दोबारा दिखाओ", "show them again"]),
+        (("finish", {}), ["बस, इतना ही", "that's all"]),
+    ]
+    for label in labels
+}
 
 
 def _norm(text: str) -> str:
     return unicodedata.normalize("NFC", text).strip().lower()
+
+
+_CHIPS = {_norm(k): v for k, v in CHIPS.items()}
+
+
+def fast_call(text: str, available: set[str]) -> tuple[str, dict] | None:
+    """(function, arguments) for a quick answer or an unambiguous reply, else None."""
+    chip = _CHIPS.get(_norm(text))
+    if chip and chip[0] in available:
+        return chip
+    name = fast_intent(text, available)
+    return (name, {}) if name else None
 
 
 def fast_intent(text: str, available: set[str]) -> str | None:
@@ -59,9 +95,10 @@ def fast_intent(text: str, available: set[str]) -> str | None:
             return None
 
     contrast = bool(re.search(r"\sपर\s|लेकिन|मगर|\bbut\b|\bpar\b|\blekin\b", t))
-    if "wants_executive" in available and not (neg or question or contrast or _NEXT.search(t)):
-        if _YES.search(t) or _EXEC.search(t):
-            return "wants_executive"
+    # "See more, or show our staff?" — a bare "yes" could be either: LLM.
+    if "show_staff" in available and not (neg or question or contrast or _NEXT.search(t)):
+        if _STAFF.search(t):
+            return "show_staff"
 
     if "like_frame" in available and "next_frame" in available:
         like, nxt = bool(_LIKE.search(t)), bool(_NEXT.search(t))

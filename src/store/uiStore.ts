@@ -10,7 +10,7 @@ import type { DetectEngine, TrackerStats } from "@/tracking/types";
  */
 export type InputMode = "voice" | "text";
 
-/** Kiosk default; NEXT_PUBLIC_INPUT_MODE=text while speech is unavailable. */
+/** Every visit starts in voice; NEXT_PUBLIC_INPUT_MODE=text while speech is unavailable. */
 export const DEFAULT_INPUT_MODE: InputMode =
   process.env.NEXT_PUBLIC_INPUT_MODE === "text" ? "text" : "voice";
 
@@ -94,13 +94,11 @@ type UiState = {
    */
   paceRenderToCamera: boolean;
   /**
-   * Frames the customer hearted this visit (catalogue ids). Not saved: on a
-   * shared kiosk the next customer starts with an empty list.
+   * Frame + colour combinations the customer hearted this visit, as
+   * favKey(frameId, variantId). Not saved: on a shared kiosk the next
+   * customer starts with an empty list (resetVisit).
    */
-  /** Hearted frame + colour combinations, as favKey(frameId, variantId). */
   favourites: string[];
-  /** The dial shows only the favourites. */
-  showFavourites: boolean;
   /** Live readout from the running tracker (staff panel). */
   trackerStats: TrackerStats | null;
   setStaffMode: (on: boolean) => void;
@@ -110,7 +108,6 @@ type UiState = {
   setPaceRenderToCamera: (on: boolean) => void;
   toggleFavourite: (key: string) => void;
   addFavourites: (keys: string[]) => void;
-  setShowFavourites: (on: boolean) => void;
   setPredictFromCapture: (on: boolean) => void;
   setLowLagSmoothing: (on: boolean) => void;
   setTrackerStats: (stats: TrackerStats | null) => void;
@@ -138,7 +135,6 @@ export const useUiStore = create<UiState>((set) => ({
   detectEngine: "worker-cpu",
   paceRenderToCamera: DEFAULT_PACE,
   favourites: [],
-  showFavourites: false,
   trackerStats: null,
   setStaffMode: (on) => {
     persistFlag(STAFF_KEY, on);
@@ -151,18 +147,14 @@ export const useUiStore = create<UiState>((set) => ({
     set({ syncDisplay: on });
   },
   toggleFavourite: (key) =>
-    set((s) => {
-      const has = s.favourites.includes(key);
-      const favourites = has ? s.favourites.filter((k) => k !== key) : [...s.favourites, key];
-      // Nothing left to show: back to all frames.
-      return { favourites, showFavourites: s.showFavourites && favourites.length > 0 };
-    }),
+    set((s) => ({
+      favourites: s.favourites.includes(key) ? s.favourites.filter((k) => k !== key) : [...s.favourites, key],
+    })),
   addFavourites: (keys) =>
     set((s) => {
       const add = keys.filter((k) => !s.favourites.includes(k));
       return add.length ? { favourites: [...s.favourites, ...add] } : {};
     }),
-  setShowFavourites: (on) => set((s) => ({ showFavourites: on && s.favourites.length > 0 })),
   setPredictFromCapture: (on) => {
     saveFlag(PREDICT_KEY, on, DEFAULT_PREDICT_FROM_CAPTURE);
     set({ predictFromCapture: on });

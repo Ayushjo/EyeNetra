@@ -2,31 +2,25 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DevFpsReadout } from "@/components/DevFpsReadout";
-import { useFraming, type FramingState } from "@/hooks/useFraming";
+import { useFraming } from "@/hooks/useFraming";
+import { useStrings } from "@/lib/strings";
 import { useTryOnStore } from "@/store/tryOnStore";
 import { useUiStore } from "@/store/uiStore";
-import { useVoiceStore } from "@/store/voiceStore";
-
-const HINT: Partial<Record<FramingState, string>> = {
-  "no-face": "कैमरे की तरफ़ देखिए",
-  "too-far": "थोड़ा पास आइए",
-  "too-close": "थोड़ा पीछे हटिए",
-};
 
 /** A hint must hold this long before it shows (no flicker on brief misses). */
 const HINT_DELAY_MS = 1200;
 
 /**
  * The only coaching a customer needs: look at the camera, come closer, step
- * back — on the mirror, in Hindi, after a short delay. Fit size is measured
+ * back — on the mirror, after a short delay. Fit size is measured
  * silently in the background (useAutoFitCalibration); its controls are staff
- * tools. Hidden while the welcome greeting is showing.
+ * tools.
  */
 export function FramingHint() {
+  const { hints } = useStrings();
   const trackingStatus = useTryOnStore((s) => s.trackingStatus);
-  const attract = useVoiceStore((s) => s.phase === "off" && s.suggestions.length === 0);
   const framing = useFraming(trackingStatus === "ready");
-  const message = HINT[framing.state] ?? null;
+  const message = hints[framing.state] ?? null;
   const [shown, setShown] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,7 +32,7 @@ export function FramingHint() {
     return () => clearTimeout(id);
   }, [message]);
 
-  if (!shown || attract || trackingStatus !== "ready") return null;
+  if (!shown || trackingStatus !== "ready") return null;
   return (
     // At the top of the mirror, above the frame dial.
     <div className="pointer-events-none absolute inset-x-0 top-3 z-50 flex justify-center px-4 sm:top-4">
@@ -87,14 +81,14 @@ export function BrandMark() {
       onContextMenu={(e) => e.preventDefault()}
     >
       <span
-        className={`text-[11px] font-semibold uppercase tracking-[0.28em] drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)] transition-colors duration-700 sm:text-xs ${
+        className={`text-[0.6875rem] font-semibold uppercase tracking-[0.28em] drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)] transition-colors duration-700 sm:text-xs ${
           holding ? "text-amber-300" : "text-white/85"
         }`}
       >
         EyeNetra
       </span>
       {staffMode ? (
-        <span className="ml-2 rounded bg-amber-400/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-900">
+        <span className="ml-2 rounded bg-amber-400/90 px-1.5 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-zinc-900">
           Staff
         </span>
       ) : null}

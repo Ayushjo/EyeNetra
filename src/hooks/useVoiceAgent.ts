@@ -7,11 +7,13 @@ import {
   useVoiceStore,
   voiceLevels,
   type ConversationStage,
+  type OnboardingAsk,
   type TranscriptLine,
   type TryOnSuggestion,
 } from "@/store/voiceStore";
 import { favKey, useUiStore } from "@/store/uiStore";
 import { useTryOnStore } from "@/store/tryOnStore";
+import { productOf, useKioskStore } from "@/store/kioskStore";
 
 export type { TranscriptLine, TryOnSuggestion, VoiceStatus } from "@/store/voiceStore";
 
@@ -29,19 +31,35 @@ export type UseVoiceAgentOptions = {
 };
 
 /**
- * Text mode is chosen per session through the offer URL: bot.py reads the
- * runner's session_id (the runner drops the client's camelCase requestData).
+ * Mode and language are chosen per session through the offer URL: bot.py
+ * reads the runner's session_id, "<text|voice>-<hi|en>-<uuid>" (the runner
+ * drops the client's camelCase requestData). "-ask-" before the uuid: the
+ * visit is starting, so it begins with the onboarding questions.
  */
-function textModeEndpoint(endpoint: string): string {
+function sessionEndpoint(endpoint: string, textMode: boolean): string {
   const id =
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `${endpoint}${endpoint.includes("?") ? "&" : "?"}session_id=text-${id}`;
+  const { lang, step } = useKioskStore.getState();
+  const start = step === "ask" ? "ask-" : "";
+  return `${endpoint}${endpoint.includes("?") ? "&" : "?"}session_id=${textMode ? "text" : "voice"}-${lang}-${start}${id}`;
 }
 
 /** Typed text waits at most this long for the greeting to finish. */
 const PENDING_TEXT_MAX_WAIT_MS = 6000;
+
+/** A frame the customer chose settles this long before the assistant is told. */
+const FACE_SETTLE_MS = 400;
+/** Then the assistant gets this long to turn to it before their message. */
+const FACE_LEAD_MS = 150;
+
+/** The product and colour on the face, or null (bare-faced, or a staff-only frame). */
+function onFace(): { sku: string; variantId: string } | null {
+  const { selectedFrameId, selectedVariantId } = useTryOnStore.getState();
+  const product = productOf(selectedFrameId);
+  return product && selectedVariantId ? { sku: product.sku, variantId: selectedVariantId } : null;
+}
 
 /** Words from successive TTS chunks: chunks carry no reliable spacing. */
 function joinSpoken(prev: string, next: string): string {
@@ -101,6 +119,8 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
   /** Text typed before the session was ready (sent after the greeting). */
   const pendingTextRef = useRef<string | null>(null);
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The last touch made before the session was ready. */
+  const pendingTellRef = useRef<[string, Record<string, unknown>] | null>(null);
   /** connect() resolved: the bot answered bot-ready and accepts send-text. */
   const botReadyRef = useRef(false);
   /**
@@ -115,9 +135,42 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
     return id;
   }, []);
 
+  /** "sku|variant" the assistant believes is on the face. */
+  const faceKnownRef = useRef("");
+  /**
+   * Tell the assistant which frame the customer is wearing, if they changed
+   * it themselves — so "I like this" means the one on the face.
+   */
+  const syncFace = useCallback((): boolean => {
+    const face = onFace();
+    const client = clientRef.current;
+    if (!face || !client || !botReadyRef.current || !greetedRef.current) return false;
+    const key = `${face.sku}|${face.variantId}`;
+    if (key === faceKnownRef.current) return false;
+    faceKnownRef.current = key;
+    client.sendClientMessage("face", face);
+    return true;
+  }, []);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = useTryOnStore.subscribe((s, p) => {
+      if (s.selectedFrameId === p.selectedFrameId && s.selectedVariantId === p.selectedVariantId) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        // The last reply was about the frame they just took off.
+        if (syncFace() && useVoiceStore.getState().phase === "listening") useVoiceStore.setState({ botCaption: "" });
+      }, FACE_SETTLE_MS);
+    });
+    return () => {
+      unsub();
+      if (timer) clearTimeout(timer);
+    };
+  }, [syncFace]);
+
   /** Hand typed text to the bot (RTVI send-text → context → LLM). */
   const deliverText = useCallback(async (client: PipecatClient, text: string) => {
     try {
+      if (syncFace()) await new Promise((r) => setTimeout(r, FACE_LEAD_MS));
       await client.sendText(text);
     } catch (e) {
       useVoiceStore.setState((s) => ({
@@ -125,7 +178,7 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
         phase: s.phase === "thinking" ? "listening" : s.phase,
       }));
     }
-  }, []);
+  }, [syncFace]);
 
   /**
    * Send text typed before the session was ready: once the bot is ready and
@@ -181,10 +234,12 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
       // A message typed before connecting stays on screen until it is sent.
       userInterim: pendingTextRef.current ?? "",
       botCaption: "",
-      ended: false,
       stage: null,
+      ask: null,
     });
     botLineIdRef.current = null;
+    faceKnownRef.current = "";
+    pendingTellRef.current = null;
     botReadyRef.current = false;
     greetedRef.current = false;
 
@@ -206,7 +261,7 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
           botReadyRef.current = false;
           releaseAudio();
           // A new session starts from the greeting: its quick replies too.
-          set({ status: "idle", phase: "off", userInterim: "", stage: null });
+          set({ status: "idle", phase: "off", userInterim: "", stage: null, ask: null });
         },
         onError: (msg) => {
           const data = msg.data as Record<string, unknown> | string | undefined;
@@ -298,6 +353,7 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
           const msg = data as { kind?: string; sku?: string } | null;
           if (msg?.kind === "try_on_frame") {
             const suggestion = msg as TryOnSuggestion;
+            faceKnownRef.current = `${suggestion.sku}|${suggestion.variantId}`;
             set((s) => ({
               suggestions: s.suggestions.some((x) => x.sku === suggestion.sku)
                 ? s.suggestions.map((x) => (x.sku === suggestion.sku ? suggestion : x))
@@ -311,6 +367,7 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
             // customer turned the dial away meanwhile (setFrame resets the colour).
             const { frameId, variantId, sku } = msg as { frameId?: string; variantId?: string; sku?: string };
             if (frameId && variantId) {
+              faceKnownRef.current = `${sku}|${variantId}`;
               const tryOn = useTryOnStore.getState();
               if (tryOn.selectedFrameId !== frameId) tryOn.setFrame(frameId);
               useTryOnStore.getState().setVariant(variantId);
@@ -327,15 +384,25 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
             const frameId = liked.frameId ?? shown?.frameId;
             const variantId = liked.variantId ?? shown?.variantId;
             if (frameId && variantId) useUiStore.getState().addFavourites([favKey(frameId, variantId)]);
-            set((s) => ({
-              picks: s.picks.includes(sku) ? s.picks : [...s.picks, sku],
-              likeSeq: s.likeSeq + 1,
-            }));
-          } else if (msg?.kind === "session_end") {
-            set({ ended: true });
+            set((s) => ({ likeSeq: s.likeSeq + 1 }));
+          } else if (msg?.kind === "show_staff" || msg?.kind === "session_end") {
+            // They want staff, or they're done: on to the picks, if any.
+            if (useUiStore.getState().favourites.length)
+              useKioskStore.getState().setView(msg.kind === "show_staff" ? "staff" : "picks");
           } else if (msg?.kind === "stage") {
-            const stage = (msg as { stage?: string }).stage;
-            if (stage) set({ stage: stage as ConversationStage });
+            const { stage, name, ...ask } = msg as Partial<OnboardingAsk> & { stage?: string; name?: string | null };
+            if (stage === "ask" && ask.question && ask.text) {
+              const { question, text, options = [], typing = false } = ask;
+              useKioskStore.setState({ name: name ?? "" });
+              // The last answer is done with: this question's own words follow.
+              set((s) => ({ stage, userInterim: "", botCaption: "", ask: {
+                question, text, options, typing, seq: (s.ask?.seq ?? 0) + 1, after: s.transcript[s.transcript.length - 1]?.id ?? null,
+              } }));
+            } else if (stage) set({ stage: stage as ConversationStage });
+          } else if (msg?.kind === "open_mirror") {
+            // The questions are answered: camera on (TryOnStage).
+            useKioskStore.setState({ step: "mirror", name: (msg as { name?: string | null }).name ?? "" });
+            set({ ask: null, botCaption: "" });
           }
         },
       },
@@ -344,9 +411,12 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
     clientRef.current = client;
     try {
       await client.connect({
-        webrtcRequestParams: { endpoint: textMode ? textModeEndpoint(endpoint) : endpoint },
+        webrtcRequestParams: { endpoint: sessionEndpoint(endpoint, textMode) },
       });
       botReadyRef.current = true;
+      const held = pendingTellRef.current as [string, Record<string, unknown>] | null;
+      if (held) client.sendClientMessage(held[0], held[1]);
+      pendingTellRef.current = null;
       // Typed before connecting: send now if the greeting already finished,
       // else when it does — or after a short wait if it never comes.
       flushPending();
@@ -396,6 +466,14 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
     [connect, deliverText, pushLine],
   );
 
+  const tell = useCallback((type: string, data: Record<string, unknown>) => {
+    const client = clientRef.current;
+    if (!client) return;
+    if (botReadyRef.current) client.sendClientMessage(type, data);
+    // The first question can be on screen, and touched, a moment before.
+    else pendingTellRef.current = [type, data];
+  }, []);
+
   const disconnect = useCallback(async () => {
     const client = clientRef.current;
     clientRef.current = null;
@@ -411,7 +489,7 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
         // best-effort disconnect
       }
     }
-    useVoiceStore.setState({ status: "idle", phase: "off", userInterim: "", stage: null });
+    useVoiceStore.setState({ status: "idle", phase: "off", userInterim: "", stage: null, ask: null });
   }, [releaseAudio]);
 
   // Expose connect/disconnect/send to every component through the store.
@@ -420,8 +498,9 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
       connect: () => void connect(),
       disconnect: () => void disconnect(),
       send,
+      tell,
     });
-  }, [connect, disconnect, send]);
+  }, [connect, disconnect, send, tell]);
 
   // Leave no live WebRTC connection (or held mic) behind on unmount.
   useEffect(() => {
@@ -433,16 +512,23 @@ export function useVoiceAgent(options: UseVoiceAgentOptions = {}) {
   }, [releaseAudio]);
 }
 
-/** Clear the shortlist and picks for the next customer. */
+/** End the conversation; the next tap starts a new one. */
+export function restartAssistant() {
+  useVoiceStore.getState().disconnect();
+  resetVoiceSession();
+}
+
+/** Forget the conversation (shortlist, transcript, step). */
 export function resetVoiceSession() {
   useVoiceStore.setState({
     transcript: [],
     suggestions: [],
     activeSku: null,
-    picks: [],
     userInterim: "",
     botCaption: "",
-    ended: false,
+    errorMessage: null,
+    phase: "off",
     stage: null,
+    ask: null,
   });
 }

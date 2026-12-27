@@ -22,6 +22,8 @@ _LEADS_FILE = Path(__file__).parent / "leads.json"
 _frames: list[dict] = []
 _lenses: list[dict] = []
 _tryon_map: dict[str, dict] = {}
+# SKU → where it suits: "office", "everyday", "going_out", best first.
+_frame_uses: dict[str, list[str]] = {}
 # try-on frame id → [{"id": variant id, "name": colour name}], read from the
 # web app's own frame list so the agent offers exactly the colours it can show.
 _tryon_colours: dict[str, list[dict]] = {}
@@ -58,7 +60,7 @@ def _load_tryon_colours() -> dict[str, list[dict]]:
 
 def reload_catalogue() -> None:
     """Load (or reload) frames, lenses and the try-on map from CSV files."""
-    global _frames, _lenses, _tryon_map, _tryon_colours
+    global _frames, _lenses, _tryon_map, _tryon_colours, _frame_uses
 
     frames_path = _DATA_DIR / "frames.csv"
     lenses_path = _DATA_DIR / "lenses.csv"
@@ -94,6 +96,14 @@ def reload_catalogue() -> None:
                     "tryon_variant_id": row["tryon_variant_id"],
                 }
     _tryon_colours = _load_tryon_colours()
+
+    # Which frame suits which use — the shop's own judgement, edited by hand.
+    # A missing file only means the answer doesn't change the order.
+    _frame_uses = {}
+    uses_path = _DATA_DIR / "frame_uses.csv"
+    if uses_path.exists():
+        with open(uses_path, newline="", encoding="utf-8") as f:
+            _frame_uses = {row["sku"].upper(): row["uses"].split() for row in csv.DictReader(f)}
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +215,11 @@ def resolve_tryon(sku: str) -> dict | None:
     store SKU, or None if the SKU has no mapped 3D model yet.
     """
     return _tryon_map.get(sku.upper())
+
+
+def frame_uses(sku: str) -> list[str]:
+    """Where a frame suits ("office", "everyday", "going_out"), best first."""
+    return _frame_uses.get(sku.upper(), [])
 
 
 def tryon_colours(sku: str) -> list[dict]:

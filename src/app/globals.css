@@ -98,3 +98,20 @@ body {
   .caption-word, .frame-drop, .face-flash, .like-float,
   .orb-ping, .drop-progress, .typing-dot, .hint-in { animation: none; }
 }
+
+/* ===== Kiosk ===============================================================
+   The screens are drawn for 1408 × 792 and sized in rem; 1rem follows the TV
+   (16 px there, 22 px at full HD, 44 px at 4K), so the whole design grows
+   evenly and looks the same on every size. */
+html:has(.kiosk) {
+  font-size: max(9px, min(100vw / 88, 100dvh / 49.5));
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.kiosk {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.kiosk button { -webkit-tap-highlight-color: transparent; }
+.kiosk button:focus-visible { outline: 0.2rem solid #fff; outline-offset: 0.15rem; }

@@ -2,9 +2,12 @@
 
 import { useEffect } from "react";
 import { TryOnControls } from "@/components/TryOnControls";
+import { VoiceAgentPanel } from "@/components/VoiceAgentPanel";
 import { freezeCaptureFromStage } from "@/components/CaptureStudio";
 import { hydrateUiStore, useUiStore } from "@/store/uiStore";
+import { useKioskStore } from "@/store/kioskStore";
 import { useTryOnStore } from "@/store/tryOnStore";
+import type { Product } from "@/data/products";
 import type { DetectEngine } from "@/tracking/types";
 
 const ENGINE_LABEL: Record<DetectEngine, string> = {
@@ -13,8 +16,13 @@ const ENGINE_LABEL: Record<DetectEngine, string> = {
   main: "Main thread",
 };
 
-/** Client start-up for page preferences + the staff-mode shortcut (Ctrl+Shift+S). */
-export function UiBootstrap() {
+/** Client start-up: the product list, page preferences, the staff-mode shortcut (Ctrl+Shift+S). */
+export function UiBootstrap({ products }: { products: Product[] }) {
+  useEffect(() => useKioskStore.setState({ products }), [products]);
+  const lang = useKioskStore((s) => s.lang);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
   useEffect(() => {
     hydrateUiStore();
     const onKey = (e: KeyboardEvent) => {
@@ -53,7 +61,10 @@ export function StaffPanel() {
   const setPaceRender = useUiStore((s) => s.setPaceRenderToCamera);
   if (!staffMode) return null;
   return (
-    <section className="space-y-3 rounded-2xl border border-amber-400/30 bg-zinc-900/80 p-4">
+    // Over the left of the mirror, scrolling on its own: the kiosk page never
+    // scrolls. Smaller than the customer's screens (their rem follows the TV).
+    <div className="fixed bottom-0 left-0 top-0 z-[80] w-[36rem] overflow-y-auto bg-zinc-950/95 p-4" style={{ zoom: 0.8 }}>
+    <section className="mb-4 space-y-3 rounded-2xl border border-amber-400/30 bg-zinc-900 p-4">
       <div className="flex items-center justify-between gap-4">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-300">Staff tools</p>
         <button
@@ -143,5 +154,7 @@ export function StaffPanel() {
         />
       )}
     </section>
+    <VoiceAgentPanel />
+    </div>
   );
 }

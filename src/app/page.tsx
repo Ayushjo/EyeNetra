@@ -1,29 +1,25 @@
 import { TryOnStage } from "@/components/TryOnStage";
-import { VoiceAgentPanel, VoiceSession } from "@/components/VoiceAgentPanel";
+import { VoiceSession } from "@/components/VoiceAgentPanel";
 import { StaffPanel, UiBootstrap } from "@/components/StaffPanel";
 import { E2EHarness } from "@/components/dev/E2EHarness";
+import { loadProducts } from "@/data/products.server";
+
+/** Prices and stock are read when the kiosk page opens, not at build time. */
+export const dynamic = "force-dynamic";
 
 /**
- * Kiosk layout: the mirror fills the first screen — the welcome, the camera,
- * the assistant and the frame/colour controls (right edge) all live on it.
- * Below the fold, for now (not part of the kiosk): the conversation panel
- * and, in staff mode, staff tools.
+ * The kiosk: one screen, never scrolls. Welcome → choose on the dial (or ask
+ * the assistant) → my picks → show this screen to staff → welcome. Staff
+ * tools open over it in staff mode.
  */
-export default function Home() {
+export default async function Home() {
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100">
-      <UiBootstrap />
+    <main>
+      <UiBootstrap products={await loadProducts()} />
       <E2EHarness />
       <VoiceSession />
-
-      <section className="flex min-h-[100svh] items-center justify-center sm:p-4">
-        <TryOnStage />
-      </section>
-
-      <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 pb-12 pt-4 sm:px-6">
-        <VoiceAgentPanel />
-        <StaffPanel />
-      </div>
+      <TryOnStage />
+      <StaffPanel />
     </main>
   );
 }

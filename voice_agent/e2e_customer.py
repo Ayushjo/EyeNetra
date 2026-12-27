@@ -157,20 +157,16 @@ def choose_reply(said: str, state: dict) -> list:
     """Decide what the customer says next, from what the bot just said.
     Returns a list of segments: str to speak, float to pause."""
     s = said
-    if re.search(r"नंबर", s) and not re.search(r"नाम", s):
-        return ["नंबर है नौ आठ सात छह पाँच चार तीन दो एक शून्य।"]
-    if re.search(r"नाम", s):
-        return ["मेरा नाम राहुल शर्मा है।", 0.6, "नंबर है नौ आठ सात छह पाँच चार तीन दो एक शून्य।"]
-    if re.search(r"executive|एग्ज़?ीक्यूटिव|एक्ज़?ीक्यूटिव", s, re.I):
-        return ["हाँ, executive से बात करवा दीजिए।"]
+    if re.search(r"स्क्रीन हमारे staff|धन्यवाद", s):
+        return []
+    if re.search(r"पसंद में रख दिया", s):
+        return ["हमारे staff को दिखाओ।"]
     if re.search(r"पसंद आया|अगला दिखाऊँ|अगला दिखाऊं", s):
         state["shown"] = state.get("shown", 0) + 1
         return ["अगला दिखाओ।"] if state["shown"] == 1 else ["हाँ, ये वाला अच्छा है, यही लूँगा।"]
     if re.search(r"बजट|स्टाइल", s):
         # Deliberate mid-sentence pause: the turn must not end at "लगभग".
         return ["मेरा बजट है लगभग", 1.3, "तीन हज़ार, गोल वाला दिखाइए।"]
-    if re.search(r"धन्यवाद|executive अभी|मिलेंगे", s):
-        return []
     if re.search(r"दोबारा|फिर से|समझ नहीं|repeat", s, re.I):
         return state.get("last", [])
     if re.search(r"क्या देख रहे|स्वागत", s):
@@ -258,7 +254,7 @@ async def main(url: str):
                 print(f"  ⟶ try_on_frame: {d.get('name')} ₹{d.get('price')} {d.get('shape')} "
                       f"{(d.get('index') or 0) + 1}/{d.get('total')}  ({d.get('frameId')}/{d.get('variantId')})")
             print()
-            if any(e.get("kind") == "session_end" for e in c.ui):
+            if any(e.get("kind") == "show_staff" for e in c.ui):
                 break
 
         pinger.cancel()
@@ -276,7 +272,7 @@ async def main(url: str):
         "try_on_frame carries price/shape/index/total": bool(c.tryons) and all(
             k in c.tryons[0][1] for k in ("price", "shape", "index", "total")),
         "liked event": "liked" in kinds,
-        "session_end event": "session_end" in kinds,
+        "show_staff event": "show_staff" in kinds,
     }
     print("=" * 70)
     for k, v in checks.items():

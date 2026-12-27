@@ -8,13 +8,19 @@ import { WebcamFeed } from "@/components/WebcamFeed";
 import { BrandMark, FramingHint } from "@/components/StageHints";
 import { FrameWheel } from "@/components/FrameWheel";
 import { VoiceStageOverlay } from "@/components/voice/VoiceStageOverlay";
+import { IdleGuard } from "@/components/kiosk/IdleGuard";
+import { PhoneScreen, PicksScreen, StaffScreen } from "@/components/kiosk/Picks";
+import { CameraProblem } from "@/components/kiosk/CameraProblem";
+import { Onboarding } from "@/components/kiosk/Onboarding";
 import { useTrackingSession } from "@/hooks/useTrackingSession";
 import { useLightEstimate } from "@/hooks/useLightEstimate";
 import { useAutoFitCalibration } from "@/hooks/useAutoFitCalibration";
 import { useEarTracking } from "@/hooks/useEarTracking";
 import { useFitProfileHydration } from "@/hooks/useFitProfileHydration";
-import { useWebcam, type WebcamStatus } from "@/hooks/useWebcam";
+import { useWebcam } from "@/hooks/useWebcam";
 import { detectCapabilities } from "@/lib/capabilities";
+import { useStrings } from "@/lib/strings";
+import { useKioskStore } from "@/store/kioskStore";
 import { useTryOnStore } from "@/store/tryOnStore";
 
 const TryOnCanvas = dynamic(
@@ -22,84 +28,19 @@ const TryOnCanvas = dynamic(
   { ssr: false },
 );
 
-const WELCOME: Record<
-  Exclude<WebcamStatus, "ready">,
-  { title: string; body: string; action?: string; actionSub?: string }
-> = {
-  idle: {
-    title: "चश्मा पहनकर देखिए",
-    body: "फ्रेम सीधे आपके चेहरे पर — बोलकर या छूकर चुनिए।",
-    action: "शुरू करें",
-    actionSub: "Start try-on",
-  },
-  requesting: {
-    title: "कैमरे की अनुमति दीजिए",
-    body: "ब्राउज़र के संदेश में Allow चुनिए।",
-  },
-  denied: {
-    title: "कैमरा बंद है",
-    body: "ब्राउज़र की settings में Camera को Allow करें, फिर दोबारा कोशिश करें।",
-    action: "दोबारा कोशिश करें",
-    actionSub: "Try again",
-  },
-  unsupported: {
-    title: "यहाँ कैमरा नहीं खुल सकता",
-    body: "Chrome, Edge या Safari में खोलिए।",
-  },
-  error: {
-    title: "कैमरा नहीं खुला",
-    body: "कैमरा किसी और app में तो नहीं खुला? बंद करके दोबारा कोशिश करें।",
-    action: "दोबारा कोशिश करें",
-    actionSub: "Retry",
-  },
-};
-
-/** Before the camera runs: welcome, permission and camera-problem screens. */
-function WelcomeScreen({
-  status,
-  errorMessage,
-  onStart,
-}: {
-  status: Exclude<WebcamStatus, "ready">;
-  errorMessage: string | null;
-  onStart: () => void;
-}) {
-  const w = WELCOME[status];
-  return (
-    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-[radial-gradient(ellipse_at_top,#3f3f46_0%,#18181b_55%,#09090b_100%)] p-6 text-center">
-      <h2 className="text-4xl font-semibold tracking-tight text-white sm:text-6xl">{w.title}</h2>
-      <p className="max-w-md text-base leading-relaxed text-zinc-300 sm:text-lg">{w.body}</p>
-      {status === "requesting" ? (
-        <span className="typing-dot h-2 w-2 rounded-full bg-white/70" aria-hidden />
-      ) : null}
-      {w.action ? (
-        <button
-          type="button"
-          onClick={onStart}
-          className="mt-2 flex flex-col items-center rounded-2xl bg-white px-8 py-3 text-zinc-900 shadow-[0_10px_40px_rgba(255,255,255,0.12)] transition hover:bg-zinc-100 active:scale-[0.98]"
-        >
-          <span className="text-lg font-semibold">{w.action}</span>
-          {w.actionSub ? <span className="text-xs text-zinc-500">{w.actionSub}</span> : null}
-        </button>
-      ) : null}
-      {status === "idle" ? (
-        <p className="text-xs text-zinc-500">कैमरे का वीडियो इसी डिवाइस पर रहता है · Video stays on this device</p>
-      ) : null}
-      {errorMessage && status !== "idle" ? (
-        <p className="max-w-md text-xs text-zinc-500">{errorMessage}</p>
-      ) : null}
-    </div>
-  );
-}
-
 /**
- * The mirror: camera, glasses and the assistant overlay, sized to fill the
- * screen height at the camera's aspect ratio (landmarks ↔ pixels stay 1:1 —
- * no cover crop). Staff tools and the frame list live below it on the page.
+ * The mirror: camera, glasses, the dial and the assistant, as large as the
+ * screen allows at the camera's aspect ratio (landmarks ↔ pixels stay 1:1 —
+ * no cover crop). My picks, the staff screen and the idle
+ * question open over it. The assistant's questions come first and cover the
+ * whole screen; the camera is off until they are done.
  */
 export function TryOnStage() {
   const stageRef = useRef<HTMLDivElement>(null);
-  const { status, errorMessage, videoRef, start } = useWebcam();
+  const { status, errorMessage, videoRef, start, stop } = useWebcam();
+  const t = useStrings();
+  const view = useKioskStore((s) => s.view);
+  const step = useKioskStore((s) => s.step);
   const capabilities = useTryOnStore((s) => s.capabilities);
   const setCapabilities = useTryOnStore((s) => s.setCapabilities);
   const setMobilePerfMode = useTryOnStore((s) => s.setMobilePerfMode);
@@ -127,6 +68,16 @@ export function TryOnStage() {
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
+  // The camera runs only while the mirror is open: on after the questions,
+  // off again when the visit ends (also if it was still opening).
+  const lastStep = useRef(step);
+  useEffect(() => {
+    const opened = step === "mirror" && lastStep.current !== "mirror";
+    lastStep.current = step;
+    if (opened) void start();
+    else if (step !== "mirror" && status === "ready") stop();
+  }, [step, status, start, stop]);
+
   useFitProfileHydration();
   useTrackingSession(videoRef, status === "ready");
   useLightEstimate(videoRef, status === "ready");
@@ -138,60 +89,83 @@ export function TryOnStage() {
   const stageAspect =
     videoWidth > 0 && videoHeight > 0 ? videoWidth / videoHeight : 4 / 3;
 
+  const mirrorOn = status === "ready" && !webglBlocked && step === "mirror";
+  // Asked to open, nothing to see yet: the assistant stays on screen.
+  const opening =
+    step === "mirror" &&
+    (status === "idle" || status === "requesting" ||
+      (mirrorOn && (trackingStatus === "loading" || trackingStatus === "idle")));
+
   return (
     <>
       <CaptureStudio />
       <div
-        id="tryon-stage"
-        ref={stageRef}
-        className="relative mx-auto overflow-hidden bg-zinc-900 shadow-2xl ring-1 ring-white/10 sm:rounded-3xl"
-        style={{
-          aspectRatio: `${stageAspect}`,
-          // As large as the screen allows: full width, or full height (less
-          // the page padding) — whichever binds first.
-          width: `min(100%, calc((100svh - 2rem) * ${stageAspect}))`,
-        }}
+        className="kiosk relative flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-zinc-950 p-4 text-zinc-100"
+        onContextMenu={(e) => e.preventDefault()}
       >
-        {/* Always mounted so getUserMedia can attach before ready UI. */}
-        <WebcamFeed
-          videoRef={videoRef}
-          className={`absolute inset-0 ${status === "ready" ? "" : "invisible"}`}
-        />
+        <div
+          id="tryon-stage"
+          ref={stageRef}
+          className="relative overflow-hidden rounded-3xl bg-zinc-900 shadow-2xl ring-1 ring-white/10"
+          style={{
+            aspectRatio: `${stageAspect}`,
+            // As large as the screen allows: full width, or full height (less
+            // the padding) — whichever binds first.
+            width: `min(100%, calc((100dvh - 2rem) * ${stageAspect}))`,
+          }}
+        >
+          {/* Always mounted so getUserMedia can attach before ready UI. */}
+          <WebcamFeed
+            videoRef={videoRef}
+            className={`absolute inset-0 ${status === "ready" ? "" : "invisible"}`}
+          />
 
-        {status === "ready" && !webglBlocked ? (
-          <>
-            <LandmarkOverlay />
-            <TryOnCanvas />
-            <FramingHint />
-            <VoiceStageOverlay />
-            <FrameWheel />
-            {trackingStatus === "loading" ? (
-              <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/30 backdrop-blur-[2px]">
-                <div className="flex items-center gap-3 rounded-full bg-white/90 px-5 py-2.5 text-sm font-medium text-zinc-800 shadow-lg">
-                  <span className="typing-dot h-2 w-2 rounded-full bg-zinc-500" aria-hidden />
-                  चेहरा पहचानने की तैयारी…
-                </div>
+          {mirrorOn ? (
+            <>
+              <LandmarkOverlay />
+              <TryOnCanvas />
+              <FramingHint />
+              <VoiceStageOverlay />
+              {/* Out of sight behind the picks, whose cards look like its own. */}
+              <div className={`contents ${view === "mirror" ? "" : "invisible"}`}>
+                <FrameWheel />
               </div>
-            ) : null}
+              {trackingStatus === "loading" ? (
+                <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/30 backdrop-blur-[2px]">
+                  <div className="flex items-center gap-3 rounded-full bg-white/90 px-5 py-2.5 text-sm font-medium text-zinc-800 shadow-lg">
+                    <span className="typing-dot h-2 w-2 rounded-full bg-zinc-500" aria-hidden />
+                    {t.preparing}
+                  </div>
+                </div>
+              ) : null}
+              <BrandMark />
+              {view === "picks" ? <PicksScreen /> : null}
+              {view === "phone" ? <PhoneScreen /> : null}
+              {view === "staff" ? <StaffScreen /> : null}
+              <IdleGuard />
+            </>
+          ) : null}
+        </div>
+
+        {/* The mirror should be open: why it can't be. */}
+        {step !== "mirror" || mirrorOn || opening ? null : (
+          <>
+            {status !== "ready" ? (
+              <CameraProblem
+                status={status as "denied" | "unsupported" | "error"}
+                errorMessage={errorMessage}
+                onRetry={() => void start()}
+              />
+            ) : (
+              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-zinc-950/90 text-center">
+                <h2 className="text-5xl font-semibold text-white">{t.no3d}</h2>
+                <p className="text-2xl text-zinc-200">{t.askStaff}</p>
+              </div>
+            )}
+            <BrandMark />
           </>
-        ) : null}
-
-        {status !== "ready" ? (
-          <WelcomeScreen status={status} errorMessage={errorMessage} onStart={() => void start()} />
-        ) : null}
-
-        {status === "ready" && webglBlocked ? (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-zinc-950/85 p-6 text-center">
-            <div className="max-w-md space-y-2">
-              <h2 className="text-xl font-semibold text-white">3D के लिए WebGL2 चाहिए</h2>
-              <p className="text-sm text-zinc-400">
-                This try-on needs WebGL2. Update the browser or turn on hardware acceleration.
-              </p>
-            </div>
-          </div>
-        ) : null}
-
-        <BrandMark />
+        )}
+        <Onboarding opening={opening} />
       </div>
     </>
   );

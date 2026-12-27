@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVoiceStore } from "@/store/voiceStore";
 import { useUiStore } from "@/store/uiStore";
+import { useStrings } from "@/lib/strings";
 
 /**
  * Split a caption into pages of at most maxChars (≈ two lines), breaking at
@@ -49,6 +50,7 @@ function dwellMs(page: string[]): number {
  * customer answers.
  */
 export function VoiceCaptions() {
+  const t = useStrings();
   const phase = useVoiceStore((s) => s.phase);
   const userInterim = useVoiceStore((s) => s.userInterim);
   const botCaption = useVoiceStore((s) => s.botCaption);
@@ -136,7 +138,7 @@ export function VoiceCaptions() {
           }`}
         >
           {showUser ? (
-            <span className="mr-1.5 align-middle text-xs font-semibold not-italic text-indigo-200 sm:text-sm">आप</span>
+            <span className="mr-1.5 align-middle text-xs font-semibold not-italic text-indigo-200 sm:text-sm">{t.you}</span>
           ) : null}
           {showUser && shownIdx > 0 ? "… " : null}
           {words.map((w, i) => (

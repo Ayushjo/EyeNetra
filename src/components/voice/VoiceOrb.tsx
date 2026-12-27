@@ -146,8 +146,19 @@ function compile(gl: WebGLRenderingContext, type: number, src: string) {
 }
 
 /** Size: pass `size` (px) or size it with className (e.g. responsive w-/h-). */
-export function VoiceOrb({ size, className = "" }: { size?: number; className?: string }) {
+export function VoiceOrb({
+  size,
+  className = "",
+  look,
+}: {
+  size?: number;
+  className?: string;
+  /** Colours of another phase, whatever the assistant is doing (the start screen: awake, not dimmed). */
+  look?: VoicePhase;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lookRef = useRef(look);
+  lookRef.current = look;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -178,7 +189,7 @@ export function VoiceOrb({ size, className = "" }: { size?: number; className?: 
     const uColA = u("uColA"), uColB = u("uColB"), uColRim = u("uColRim"), uDim = u("uDim");
 
     // Current look, eased toward the target phase's look each frame.
-    const cur: Look = structuredClone(LOOKS[useVoiceStore.getState().phase]);
+    const cur: Look = structuredClone(LOOKS[lookRef.current ?? useVoiceStore.getState().phase]);
     let level = 0, ring = 0, ringLevel = 0;
     const t0 = performance.now();
     let raf = 0;
@@ -193,7 +204,7 @@ export function VoiceOrb({ size, className = "" }: { size?: number; className?: 
       gl.viewport(0, 0, canvas.width, canvas.height);
 
       const phase = useVoiceStore.getState().phase;
-      const tgt = LOOKS[phase];
+      const tgt = LOOKS[lookRef.current ?? phase];
       const k = 0.06;
       for (const key of ["a", "b", "rim"] as const) {
         for (let i = 0; i < 3; i++) cur[key][i] += (tgt[key][i] - cur[key][i]) * k;

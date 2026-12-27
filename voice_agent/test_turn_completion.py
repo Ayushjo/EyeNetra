@@ -89,6 +89,14 @@ async def hold_behaviour():
         ExternalUserTurnStopStrategy.trigger_user_turn_stopped = orig
 
 
+for t in ("5000।", "5,000", "पाँच", "पाँच हज़ार", "हज़ार तक", "office", "पार्टी में।", "Office.", "हाँ", "जी।", "नहीं", "दोनों", "ten", "एक"):
+    check(f"an answer: {t}", T.is_answer(t))
+for t in ("तक।", "के।", "मेरा।", "जैसे।", "हम्म", "और", "है।", "…", ""):
+    check(f"says nothing: {t}", not T.is_answer(t))
+for t in ("पार्टी में।", "office के लिए", "घर में", "office का", "5000 तक।", "नाम"):
+    check(f"whole answer, no waiting: {t}", not T.looks_incomplete(t, answering=True))
+for t in ("मेरा नाम", "मेरा बजट है लगभग", "चश्मा और", "my name is", "मुझे एक"):
+    check(f"answer still coming: {t}", T.looks_incomplete(t, answering=True))
 asyncio.run(hold_behaviour())
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")

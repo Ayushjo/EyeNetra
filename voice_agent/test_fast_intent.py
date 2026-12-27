@@ -7,13 +7,14 @@ including crowded-shop 0 dB babble) and counts wrong actions.
 """
 
 import json
+import re
 from pathlib import Path
 
-from fast_intent import fast_intent
+from fast_intent import CHIPS, fast_call, fast_intent
 
 SHOW = {"next_frame", "like_frame", "set_preferences", "finish", "notify_staff", "recommend_lens"}
 SHOW_C = SHOW | {"change_colour", "next_colour"}
-LIKED = {"wants_executive", "next_frame", "finish", "notify_staff", "recommend_lens"}
+LIKED = {"show_staff", "next_frame", "finish", "notify_staff", "recommend_lens"}
 results = []
 
 
@@ -36,8 +37,9 @@ cases = [
     (SHOW, "rectangular में कुछ है क्या?", None),
     (SHOW, "बस रहने दीजिए, बाद में आऊँगा।", None),
     (SHOW, "अच्छा है पर अगला भी दिखाओ", None),  # mixed → LLM
-    (LIKED, "हाँ, executive से बात करवा दीजिए।", "wants_executive"),
-    (LIKED, "हाँ जी", "wants_executive"),
+    (LIKED, "हाँ, executive से बात करवा दीजिए।", "show_staff"),
+    (LIKED, "staff को दिखाओ", "show_staff"),
+    (LIKED, "हाँ जी", None),                     # yes to which: more, or staff? → LLM
     (LIKED, "नहीं, अभी नहीं", None),
     (LIKED, "हाँ पर पहले अगला दिखाओ", None),     # "हाँ" + next: not a clean yes … see below
     ({"record_need"}, "अगला दिखाओ", None),     # node without those functions
@@ -55,10 +57,26 @@ cases = [
 for avail, text, want in cases:
     got = fast_intent(text, avail)
     if text == "हाँ पर पहले अगला दिखाओ":
-        # Acceptable outcomes: LLM (None) or next_frame — never wants_executive.
-        check(f"{text!r} → not wants_executive (got {got})", got != "wants_executive")
+        # Acceptable outcomes: LLM (None) or next_frame — never show_staff.
+        check(f"{text!r} → not show_staff (got {got})", got != "show_staff")
         continue
     check(f"{text!r} → {want} (got {got})", got == want)
+
+# The mirror's quick answers: exactly one action each, only where it exists.
+check("chip ₹1,000 तक → budget 1000", fast_call("₹1,000 तक", SHOW) == ("set_preferences", {"max_price": 1000}))
+check("chip Any budget → no limit", fast_call("Any budget", SHOW) == ("set_preferences", {"any_budget": True}))
+check("chip Sunglasses चाहिए → sunglasses", fast_call("Sunglasses चाहिए", {"record_need"}) == ("record_need", {"need": "sunglasses"}))
+check("chip where the step can't do it → LLM", fast_call("बजट बढ़ाओ", {"record_need"}) is None)
+check("spoken reply still works through fast_call", fast_call("अगला दिखाओ।", SHOW) == ("next_frame", {}))
+
+# …and every chip the page shows is known here (screens: My picks / Show to staff excepted).
+page = (Path(__file__).parent.parent / "src" / "lib" / "strings.ts").read_text(encoding="utf-8")
+shown = set()
+for block in re.findall(r"chips: \{\n(.*?)\n    \},|chips: \{\n(.*?)\n  \},", page, re.S):
+    text = re.sub(r"\{ label:.*?\}", "", "".join(block))
+    shown |= set(re.findall(r'"([^"]+)"', text))
+unknown = [c for c in shown if fast_call(c, {name for name, _ in CHIPS.values()}) is None]
+check(f"all {len(shown)} chips on the page are known (unknown: {unknown})", len(shown) > 10 and not unknown)
 
 # Replay the eval set's STT transcripts (incl. crowded shop): count wrong actions.
 cache = Path(__file__).parent / "eval_cache" / "stt_results.json"
@@ -70,7 +88,9 @@ if cache.exists():
     fired = wrong = 0
     for key, text in stt.items():
         _cfg, tid, _v, _cond = key.split("|")
-        t = by_id[tid]
+        t = by_id.get(tid)
+        if t is None:
+            continue  # a step the conversation no longer has
         avail = {"show": SHOW, "liked": LIKED}.get(t["node"])
         if not avail:
             continue

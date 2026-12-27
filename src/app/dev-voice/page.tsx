@@ -63,7 +63,6 @@ export default function DevVoice() {
         phase: "speaking",
         suggestions: DEMO.map((d, i) => ({ kind: "try_on_frame" as const, ...d, index: i, total: DEMO.length })),
         activeSku: DEMO[0].sku,
-        picks: [DEMO[1].sku],
         dropSeq: s.dropSeq + 1,
         likeSeq: s.likeSeq + 1,
         transcript: [
@@ -94,7 +93,7 @@ export default function DevVoice() {
   };
 
   const btn = "rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm hover:bg-zinc-50";
-  const stages: ConversationStage[] = ["greet", "prefs", "show", "liked", "lead", "end_of_list"];
+  const stages: ConversationStage[] = ["greet", "prefs", "show", "liked", "end_of_list"];
 
   return (
     <main className="min-h-screen bg-zinc-50 p-6">
@@ -123,9 +122,7 @@ export default function DevVoice() {
           </button>
         ))}
         <button
-          onClick={() =>
-            useVoiceStore.setState((s) => ({ picks: s.activeSku ? [...s.picks, s.activeSku] : s.picks, likeSeq: s.likeSeq + 1 }))
-          }
+          onClick={() => useVoiceStore.setState((s) => ({ likeSeq: s.likeSeq + 1 }))}
           className={btn}
         >
           like

@@ -1,26 +1,12 @@
 "use client";
 
-import { Canvas, useThree } from "@react-three/fiber";
-import { Environment, useGLTF } from "@react-three/drei";
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  ACESFilmicToneMapping,
-  Box3,
-  DoubleSide,
-  Group,
-  Mesh,
-  MeshBasicMaterial,
-  MeshPhysicalMaterial,
-  MeshStandardMaterial,
-  SRGBColorSpace,
-  Vector3,
-  type Material,
-} from "three";
-import { FRAMES, type FrameSku, type FrameVariant } from "@/data/frames";
-import { applyVariant, isLensName, normalizeGlasses } from "@/components/GlassesModel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FrameSku, FrameVariant } from "@/data/frames";
+import { dialEntries, formatRupees, type DialEntry } from "@/data/products";
 import { FrameGlyph } from "@/components/voice/FrameGlyph";
-import { formatRupees, SHAPE_LABEL } from "@/components/voice/VoiceStageOverlay";
-import { SHOP_HDRI } from "@/lib/hdri";
+import { FramePreviews } from "@/components/kiosk/FramePreviews";
+import { useStrings } from "@/lib/strings";
+import { useKioskStore } from "@/store/kioskStore";
 import { useTryOnStore } from "@/store/tryOnStore";
 import { useVoiceStore } from "@/store/voiceStore";
 import { favKey, parseFavKey, useUiStore } from "@/store/uiStore";
@@ -36,23 +22,17 @@ import { favKey, parseFavKey, useUiStore } from "@/store/uiStore";
  * colours of the frame on the face sit on a smaller inner ring, each named.
  * Drag up/down, scroll, or tap a frame to turn the dial; the assistant turns
  * it too.
+ *
+ * Sizes below are for a 1408 × 792 screen; L.k scales them with the screen
+ * (1rem = 16 px × k, globals.css "Kiosk").
  */
 
-const N = FRAMES.length;
 /** Heart button on the selected box (px, = Tailwind h-7 w-7). */
 const HEART_SIZE = 28;
-/** Favourites loop round the dial only from this many (no repeats on screen). */
+/** The dial loops only from this many frames (no repeats on screen). */
 const FILL_DIAL = 6;
 /** Angle between neighbouring frames on the ring (~22°: five fit on screen). */
 const STEP = 0.39;
-/**
- * Three-quarter view, facing left and seen from a little above: the frame
- * turned ~34° so its front looks toward the mirror's centre and its arms run
- * back to the right (toward its label), then tipped ~20° so the top of the
- * frame and the arms show — a product-shot angle.
- */
-const YAW = -0.6;
-const PITCH = 0.35;
 /** Gap between a frame and its name (px). */
 const LABEL_GAP = 10;
 // ===== Disc size & look — tune here ========================================
@@ -107,23 +87,11 @@ function shapeOf(f: FrameSku): string {
   return "rectangular";
 }
 
-/** One frame's 3D preview failing to load must not take the dial (or page) down. */
-class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch(err: unknown) {
-    console.warn("[EyeNetra:wheel] 3D preview failed", err);
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
 type Layout = {
   W: number;
   H: number;
+  /** Screen scale: 1 on a 1408 × 792 screen. */
+  k: number;
   /** Disc radius. */
   R: number;
   /** Radius the frames sit on (inside the disc, near its edge). */
@@ -135,11 +103,13 @@ type Layout = {
   frameW: number;
   /** Name/details width: fits between a frame and the colours. */
   labelW: number;
-  /** The selection box (fixed at the disc's left-most point). */
-  box: { x: number; y: number; w: number; h: number };
+  /** Size of the selection box. */
+  box: { w: number; h: number };
 };
 
-function computeLayout(W: number, H: number): Layout {
+function computeLayout(panelW: number, panelH: number, k: number): Layout {
+  const W = panelW / k;
+  const H = panelH / k;
   /** Width of the selected frame (the others are smaller). */
   const frameW = Math.min(104, W * 0.26);
   // A big disc: runs off the top and bottom, its left-most edge inside the panel.
@@ -159,16 +129,17 @@ function computeLayout(W: number, H: number): Layout {
   // Frames turn on the circle through the selected frame's spot in the box.
   const Ri = cx - (boxX + BOX_PAD + frameW / 2);
   return {
-    W,
-    H,
-    R,
-    Ri,
-    r,
-    cx,
-    cy,
-    frameW,
-    labelW,
-    box: { x: boxX, y: cy - boxH / 2, w: boxW, h: boxH },
+    W: panelW,
+    H: panelH,
+    k,
+    R: R * k,
+    Ri: Ri * k,
+    r: r * k,
+    cx: cx * k,
+    cy: cy * k,
+    frameW: frameW * k,
+    labelW: labelW * k,
+    box: { w: boxW * k, h: boxH * k },
   };
 }
 
@@ -180,7 +151,7 @@ function onRing(L: Layout, radius: number, theta: number) {
 type Slot = {
   /** Unwrapped position on the dial (stable React key while it turns). */
   idx: number;
-  frame: FrameSku;
+  entry: DialEntry;
   /** Point on the outer ring (panel px): the frame is centred here, its name to the right. */
   x: number;
   y: number;
@@ -191,17 +162,15 @@ type Slot = {
   /** 0..1 — line drawing, for the outer ones. */
   glyph: number;
   opacity: number;
-  centre: boolean;
   /** 0..1: how much this frame is the selected one (its box fades with it). */
   sel: number;
 };
 
 /**
- * The frames on the dial around `pos`. `list` is what the dial walks: the
- * whole catalogue (loops round), or the customer's favourites — which only
- * loop when there are enough of them to fill the dial without repeats.
+ * The frames on the dial around `pos`. `picked` 0..1: a frame has been chosen,
+ * so the middle one is the selected one; at 0 all of them just sit on the ring.
  */
-function slotsAt(L: Layout, pos: number, list: FrameSku[], wrap: boolean): Slot[] {
+function slotsAt(L: Layout, pos: number, picked: number, list: DialEntry[], wrap: boolean): Slot[] {
   const out: Slot[] = [];
   const base = Math.round(pos);
   for (let j = -3; j <= 3; j++) {
@@ -211,12 +180,12 @@ function slotsAt(L: Layout, pos: number, list: FrameSku[], wrap: boolean): Slot[
     const ad = Math.abs(d);
     if (ad > 2.6) continue;
     const { x, y } = onRing(L, L.Ri, d * STEP);
-    const sel = clamp01(1 - ad / 0.55);
+    const sel = picked * clamp01(1 - ad / 0.55);
     out.push({
       idx,
-      frame: list[mod(idx, list.length)],
+      entry: list[mod(idx, list.length)],
       // The selected frame steps out: a little left of the ring, a little bigger.
-      x: x - SELECT_SHIFT * sel,
+      x: x - SELECT_SHIFT * L.k * sel,
       y,
       w: L.frameW * (1 - 0.16 * Math.min(ad, 2)) * (1 + SELECT_GROW * sel),
       // All five on screen are 3D; only frames turning in/out past them
@@ -224,174 +193,10 @@ function slotsAt(L: Layout, pos: number, list: FrameSku[], wrap: boolean): Slot[
       model: clamp01((2.6 - ad) / 0.3),
       glyph: clamp01((ad - 2.3) / 0.3),
       opacity: 1 - 0.35 * Math.max(0, ad - 1),
-      centre: ad < 0.5,
       sel,
     });
   }
   return out;
-}
-
-/** The same frame finish as on the face (variant colour, lens tint), product-shot quality. */
-function previewMaterial(m: Material, meshName: string, frame: FrameSku, variant: FrameVariant): Material {
-  const lens = frame.fit.lensMaterialNames
-    ? frame.fit.lensMaterialNames.includes(m.name)
-    : isLensName(m.name || meshName);
-  const keepTransparent = !lens && m.transparent && /transparent|pad|nose/i.test(m.name || meshName);
-  const keepAuthored = !lens && Boolean(m.userData?.keepAuthored);
-  let next: MeshStandardMaterial | MeshPhysicalMaterial;
-  if (lens) {
-    next = new MeshPhysicalMaterial();
-    if (m instanceof MeshStandardMaterial) {
-      next.map = m.map;
-      next.normalMap = m.normalMap;
-    }
-  } else if (m instanceof MeshStandardMaterial) next = m.clone();
-  else if (m instanceof MeshBasicMaterial) next = new MeshStandardMaterial({ color: m.color.clone() });
-  else next = new MeshStandardMaterial();
-  next.name = m.name;
-  if (keepAuthored) {
-    next.side = DoubleSide;
-    next.envMapIntensity = 1.1;
-  } else if (!keepTransparent) applyVariant(next, lens, variant, true, "capture");
-  return next;
-}
-
-/** A frame for the dial: own materials, three-quarter view, centred, 1 unit wide as seen. */
-function PreviewModel({
-  frame,
-  variant,
-  x,
-  y,
-  width,
-}: {
-  frame: FrameSku;
-  variant: FrameVariant;
-  x: number;
-  y: number;
-  width: number;
-}) {
-  const { scene } = useGLTF(frame.glbPath);
-  const object = useMemo(() => {
-    const inner = scene.clone(true) as Group;
-    inner.traverse((obj) => {
-      if (!(obj instanceof Mesh)) return;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      const next = mats.map((m: Material) => previewMaterial(m, obj.name, frame, variant));
-      obj.material = Array.isArray(obj.material) ? next : next[0];
-    });
-    // Lenses face +Z (the camera), temples run back in −Z, then turn it.
-    normalizeGlasses(inner, frame.fit);
-    const turned = new Group();
-    turned.add(inner);
-    // Euler XYZ: turned about the vertical first, then tipped about the
-    // screen's horizontal axis (camera slightly above).
-    turned.rotation.set(PITCH, YAW, 0);
-    const outer = new Group();
-    outer.add(turned);
-    outer.updateMatrixWorld(true);
-    // Fit what the camera sees (front + arms after the turn): centred,
-    // exactly 1 unit wide, so every frame fills its slot the same way.
-    const box = new Box3().setFromObject(outer);
-    const size = box.getSize(new Vector3());
-    turned.position.sub(box.getCenter(new Vector3()));
-    outer.scale.setScalar(1 / Math.max(size.x, 1e-4));
-    return outer;
-  }, [scene, frame, variant]);
-
-  useEffect(
-    () => () =>
-      object.traverse((obj) => {
-        if (!(obj instanceof Mesh)) return;
-        (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach((m: Material) => m.dispose());
-      }),
-    [object],
-  );
-
-  return (
-    <group position={[x, y, 0]} scale={width}>
-      <primitive object={object} />
-    </group>
-  );
-}
-
-/** Hands the canvas's invalidate to the dial, so a turn renders frame by frame. */
-function InvalidateBridge({ invalidateRef }: { invalidateRef: React.MutableRefObject<(() => void) | null> }) {
-  const invalidate = useThree((s) => s.invalidate);
-  useEffect(() => {
-    invalidateRef.current = () => invalidate();
-    return () => {
-      invalidateRef.current = null;
-    };
-  }, [invalidate, invalidateRef]);
-  return null;
-}
-
-/**
- * The 3D frames. Rendered on demand only — when the dial turns, a frame or
- * colour changes, or a model finishes loading — so a still dial costs nothing.
- */
-function PreviewCanvas({
-  L,
-  slots,
-  selectedFrameId,
-  selectedVariantId,
-  pinned,
-  invalidateRef,
-}: {
-  L: Layout;
-  slots: Slot[];
-  selectedFrameId: string | null;
-  selectedVariantId: string | null;
-  /** Favourites view: every entry is pinned to its hearted colour (variants[0]). */
-  pinned: boolean;
-  invalidateRef: React.MutableRefObject<(() => void) | null>;
-}) {
-  return (
-    <Canvas
-      orthographic
-      frameloop="demand"
-      dpr={[1, 1.25]}
-      camera={{ zoom: 1, position: [0, 0, 600], near: 1, far: 2000 }}
-      gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
-      onCreated={({ gl }) => {
-        gl.outputColorSpace = SRGBColorSpace;
-        gl.toneMapping = ACESFilmicToneMapping;
-        gl.toneMappingExposure = 1.05;
-        gl.setClearColor(0x000000, 0);
-      }}
-      style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
-    >
-      <InvalidateBridge invalidateRef={invalidateRef} />
-      <ambientLight intensity={0.35} />
-      <directionalLight position={[200, 300, 500]} intensity={1.3} />
-      <Suspense fallback={null}>
-        <Environment files={SHOP_HDRI} background={false} />
-      </Suspense>
-      {slots
-        .filter((s) => s.model > 0)
-        .map((s) => {
-          // The frame on the face in its chosen colour; the others in their first.
-          const variant =
-            (!pinned && s.frame.id === selectedFrameId && s.frame.variants.find((v) => v.id === selectedVariantId)) ||
-            s.frame.variants[0];
-          return (
-            <PreviewBoundary key={s.idx}>
-              <Suspense fallback={null}>
-                <PreviewModel
-                  frame={s.frame}
-                  variant={variant}
-                  // Centred on the ring line. Canvas pixels → orthographic
-                  // world units (origin at the centre, y up).
-                  x={s.x - L.W / 2}
-                  y={L.H / 2 - s.y}
-                  width={s.w * s.model}
-                />
-              </Suspense>
-            </PreviewBoundary>
-          );
-        })}
-    </Canvas>
-  );
 }
 
 /**
@@ -419,6 +224,7 @@ function ColourRing({
   L,
   frameId,
   frameIdx,
+  count,
   variants,
   currentId,
   onPick,
@@ -426,6 +232,8 @@ function ColourRing({
   L: Layout;
   frameId: string;
   frameIdx: number;
+  /** Stops on the dial (to know which way round it turned). */
+  count: number;
   variants: FrameVariant[];
   currentId: string;
   onPick: (variantId: string) => void;
@@ -464,8 +272,8 @@ function ColourRing({
     if (from === frameIdx) return;
     const t0 = performance.now();
     // Shortest way round the dial decides the side the colours come from.
-    let d = mod(frameIdx - from, N);
-    if (d > N / 2) d -= N;
+    let d = mod(frameIdx - from, Math.max(1, count));
+    if (d > count / 2) d -= count;
     const dir = d >= 0 ? 1 : -1;
 
     // The set on the ring leaves from where it is right now — fully in place,
@@ -524,18 +332,18 @@ function ColourRing({
         aria-hidden={interactive ? undefined : true}
         aria-pressed={interactive ? active : undefined}
         className={`absolute flex -translate-x-1/2 flex-col items-center gap-1 ${interactive ? "pointer-events-auto" : "pointer-events-none"}`}
-        style={{ left: x, top: y - 18, opacity }}
+        style={{ left: x, top: y - 18 * L.k, opacity }}
       >
         <span
           // The selected colour's white ring is drawn separately (it glides
           // between colours); leaving sets keep a static one.
           className={`block h-9 w-9 rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.35)] transition active:scale-90 ${
-            !interactive && active ? "ring-[3px] ring-white" : "ring-2 ring-white/40 hover:ring-white/70"
+            !interactive && active ? "ring-[0.1875rem] ring-white" : "ring-[0.125rem] ring-white/40 hover:ring-white/70"
           }`}
           style={{ backgroundColor: v.frameColor }}
         />
         <span
-          className={`whitespace-nowrap text-[11px] leading-none ${
+          className={`whitespace-nowrap text-[0.6875rem] leading-none ${
             active ? "font-semibold text-white" : "font-medium text-white/70"
           }`}
         >
@@ -594,10 +402,10 @@ function ColourRing({
         return (
           <span
             key={`ring-${frameId}`}
-            className="pointer-events-none absolute h-11 w-11 rounded-full border-[3px] border-white shadow-[0_0_14px_rgba(255,255,255,0.35)]"
+            className="pointer-events-none absolute h-11 w-11 rounded-full border-[0.1875rem] border-white shadow-[0_0_14px_rgba(255,255,255,0.35)]"
             style={{
-              left: x - 22,
-              top: y - 22,
+              left: x - 22 * L.k,
+              top: y - 22 * L.k,
               opacity,
               transition: enter ? "none" : `left ${glide}, top ${glide}`,
             }}
@@ -613,13 +421,20 @@ const HEART =
   "M12 21s-7.5-4.9-9.8-9.2C.6 8.6 2.4 5.4 5.6 5.4c1.9 0 3.4 1 4.3 2.5L12 10.6l2.1-2.7c.9-1.5 2.4-2.5 4.3-2.5 3.2 0 5 3.2 3.4 6.4C19.5 16.1 12 21 12 21Z";
 
 export function FrameWheel() {
+  const t = useStrings();
   const boxRef = useRef<HTMLDivElement>(null);
   const discRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ W: 0, H: 0 });
+  const [size, setSize] = useState({ W: 0, H: 0, k: 1 });
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ W: el.clientWidth, H: el.clientHeight }));
+    const ro = new ResizeObserver(() =>
+      setSize({
+        W: el.clientWidth,
+        H: el.clientHeight,
+        k: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16,
+      }),
+    );
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -629,52 +444,36 @@ export function FrameWheel() {
   const setFrame = useTryOnStore((s) => s.setFrame);
   const setVariant = useTryOnStore((s) => s.setVariant);
   const frame = useTryOnStore((s) => s.selectedFrame());
+  const products = useKioskStore((s) => s.products);
+  const staffMode = useUiStore((s) => s.staffMode);
 
-  // What the dial walks: every frame, or only this visit's favourites. A
-  // favourite is a frame IN a colour, so the favourites view has one entry
-  // per hearted combination: that frame with the hearted colour first
-  // (variants[0] — what its preview shows and what a turn to it puts on).
   const favourites = useUiStore((s) => s.favourites);
-  const favMode = useUiStore((s) => s.showFavourites);
-  const favSet = useMemo(() => new Set(favourites), [favourites]);
+  const toggleFavourite = useUiStore((s) => s.toggleFavourite);
   // Frames with at least one hearted colour (the small heart by a name).
   const favFrames = useMemo(() => new Set(favourites.map((k) => parseFavKey(k).frameId)), [favourites]);
-  const list = useMemo<FrameSku[]>(() => {
-    if (!favMode) return FRAMES;
-    return favourites.flatMap((key) => {
-      const { frameId, variantId } = parseFavKey(key);
-      const f = FRAMES.find((x) => x.id === frameId);
-      const v = f?.variants.find((x) => x.id === variantId);
-      return f && v ? [{ ...f, variants: [v, ...f.variants.filter((x) => x !== v)] }] : [];
-    });
-  }, [favMode, favourites]);
-  const n = list.length;
-  // Favourites loop only when they fill the dial (6+) without repeats.
-  const wrap = !favMode || n >= FILL_DIAL;
-  const listIdx = list.findIndex(
-    (f) => f.id === selectedFrameId && (!favMode || f.variants[0].id === selectedVariantId),
-  );
-  const selIdx = Math.max(0, listIdx);
-  /** The combination a dial entry stands for (on the face: its current colour). */
-  const keyOf = (f: FrameSku) =>
-    favKey(
-      f.id,
-      !favMode && f.id === selectedFrameId && selectedVariantId ? selectedVariantId : f.variants[0].id,
-    );
 
-  // Frames the assistant showed this visit.
+  const list = useMemo(() => dialEntries(products, staffMode), [products, staffMode]);
+  const n = list.length;
+  const wrap = n >= FILL_DIAL;
+  const listIdx = list.findIndex((e) => e.frame.id === selectedFrameId);
+  const selIdx = Math.max(0, listIdx);
+  /** Nothing is selected until the customer taps a frame or the assistant shows one. */
+  const chosen = listIdx >= 0;
+  /** The colour a frame is shown in: the chosen one on the face, else its first. */
+  const variantOf = (f: FrameSku): FrameVariant =>
+    (f.id === selectedFrameId && f.variants.find((v) => v.id === selectedVariantId)) || f.variants[0];
+
+  // Frames the assistant showed this visit (their place in its list).
   const suggestions = useVoiceStore((s) => s.suggestions);
-  // The product the assistant put on the face, when the dial's frame is its 3D stand-in.
-  const activeSku = useVoiceStore((s) => s.activeSku);
-  const product = useMemo(() => {
-    const onFace = suggestions.filter((x) => x.frameId === selectedFrameId);
-    return onFace.find((x) => x.sku === activeSku) ?? onFace[onFace.length - 1] ?? null;
-  }, [suggestions, activeSku, selectedFrameId]);
 
   // Dial position (unwrapped frame index, fractional while turning).
   const posRef = useRef(selIdx);
   const targetRef = useRef(selIdx);
   const [pos, setPos] = useState(selIdx);
+  // 0..1: the selection box, growing in with the first chosen frame.
+  const pickedRef = useRef(chosen ? 1 : 0);
+  const pickedGoalRef = useRef(pickedRef.current);
+  const [picked, setPicked] = useState(pickedRef.current);
   const rafRef = useRef(0);
   const invalidateRef = useRef<(() => void) | null>(null);
   const draggingRef = useRef(false);
@@ -686,41 +485,51 @@ export function FrameWheel() {
       const dt = now - last;
       last = now;
       const p = posRef.current;
-      const t = targetRef.current;
-      const next = Math.abs(t - p) < 0.002 ? t : p + (t - p) * (1 - Math.exp(-dt / 90));
+      const goal = targetRef.current;
+      const ease = (from: number, to: number) =>
+        Math.abs(to - from) < 0.002 ? to : from + (to - from) * (1 - Math.exp(-dt / 90));
+      // A finger on the dial decides the position itself.
+      const next = draggingRef.current ? p : ease(p, goal);
       posRef.current = next;
       setPos(next);
+      pickedRef.current = ease(pickedRef.current, pickedGoalRef.current);
+      setPicked(pickedRef.current);
       invalidateRef.current?.();
-      rafRef.current = next !== t && !draggingRef.current ? requestAnimationFrame(step) : 0;
+      const moving = (next !== goal && !draggingRef.current) || pickedRef.current !== pickedGoalRef.current;
+      rafRef.current = moving ? requestAnimationFrame(step) : 0;
     };
     rafRef.current = requestAnimationFrame(step);
   }, []);
   useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
-  /** Put a dial entry on the face; a favourite in its hearted colour. */
+  /** Put a dial entry on the face, in the colour the dial shows it in. */
   const putOn = useCallback(
     (f: FrameSku) => {
-      const st = useTryOnStore.getState();
-      if (f.id !== st.selectedFrameId) setFrame(f.id);
-      if (favMode && f.variants[0].id !== useTryOnStore.getState().selectedVariantId) setVariant(f.variants[0].id);
+      if (f.id === useTryOnStore.getState().selectedFrameId) return;
+      setFrame(f.id);
+      setVariant(f.variants[0].id);
     },
-    [favMode, setFrame, setVariant],
+    [setFrame, setVariant],
   );
 
-  /** Turn to an (unwrapped) dial position and put that frame on the face. */
+  useEffect(() => {
+    pickedGoalRef.current = chosen ? 1 : 0;
+    if (pickedRef.current !== pickedGoalRef.current) animate();
+  }, [chosen, animate]);
+
+  /** Turn to an (unwrapped) dial position and, with `wear`, put that frame on the face. */
   const commit = useCallback(
-    (target: number) => {
+    (target: number, wear: boolean) => {
       if (n === 0) return;
-      const t = wrap ? target : Math.min(n - 1, Math.max(0, target));
-      targetRef.current = t;
+      const to = wrap ? target : Math.min(n - 1, Math.max(0, target));
+      targetRef.current = to;
       animate();
-      putOn(list[mod(t, n)]);
+      if (wear) putOn(list[mod(to, n)].frame);
     },
     [animate, putOn, list, n, wrap],
   );
 
-  // Switching between all frames and favourites (or the favourites changing)
-  // renumbers the dial: jump straight to the frame on the face, no spin.
+  // Staff mode adds frames, which renumbers the dial: jump straight to the frame on the face, no spin.
   const listRef = useRef(list);
   useEffect(() => {
     if (listRef.current === list) return;
@@ -730,61 +539,27 @@ export function FrameWheel() {
     invalidateRef.current?.();
   }, [list, selIdx]);
 
-  // Favourites view: opening it puts the first favourite on (if the frame on
-  // the face isn't one); anything else putting a non-favourite on the face
-  // (the assistant) goes back to all frames.
-  const enteringFavRef = useRef(false);
-  useEffect(() => {
-    if (!favMode) return;
-    if (listIdx >= 0) {
-      enteringFavRef.current = false;
-      return;
-    }
-    if (enteringFavRef.current && n > 0) {
-      enteringFavRef.current = false;
-      putOn(list[0]);
-    } else {
-      useUiStore.getState().setShowFavourites(false);
-    }
-  }, [favMode, listIdx, list, n, putOn]);
-
-  const toggleFavourite = (key: string) => {
-    const ui = useUiStore.getState();
-    // Un-hearting the combination on the face while viewing favourites: step
-    // to a neighbouring favourite first (the store drops back to all frames
-    // when none are left).
-    if (ui.showFavourites && ui.favourites.includes(key)) {
-      const i = list.findIndex((f) => keyOf(f) === key);
-      const rest = list.filter((f) => keyOf(f) !== key);
-      if (rest.length) putOn(rest[Math.min(Math.max(i, 0), rest.length - 1)]);
-    }
-    ui.toggleFavourite(key);
-  };
-  const toggleFavView = () => {
-    const ui = useUiStore.getState();
-    enteringFavRef.current = !ui.showFavourites;
-    ui.setShowFavourites(!ui.showFavourites);
-  };
-
   // Follow the frame on the face (the assistant, or a commit above): turn
   // the short way round to it.
   useEffect(() => {
     if (listIdx < 0 || n === 0) return;
-    const t = targetRef.current;
-    if (mod(Math.round(t), n) === selIdx && (wrap || Math.round(t) === selIdx)) return;
-    const k = wrap ? Math.round((t - selIdx) / n) : 0;
+    const cur = targetRef.current;
+    if (mod(Math.round(cur), n) === selIdx && (wrap || Math.round(cur) === selIdx)) return;
+    const k = wrap ? Math.round((cur - selIdx) / n) : 0;
     targetRef.current = selIdx + k * n;
     animate();
   }, [selIdx, listIdx, n, wrap, animate]);
 
-  const L = useMemo(() => computeLayout(size.W, size.H), [size.W, size.H]);
+  const L = useMemo(() => computeLayout(size.W, size.H, size.k), [size]);
   const slots = useMemo(
-    () => (size.W > 0 && n > 0 ? slotsAt(L, pos, list, wrap) : []),
-    [L, pos, size.W, list, n, wrap],
+    () => (size.W > 0 && n > 0 ? slotsAt(L, pos, picked, list, wrap) : []),
+    [L, pos, picked, size.W, list, n, wrap],
   );
   const stepPx = L.R * Math.sin(STEP);
 
-  // Drag to turn: vertical movement, one frame per frame spacing.
+  // Drag to turn: vertical movement, one frame per frame spacing. Before a
+  // first frame is chosen it only looks through them; after that, turning
+  // puts the frame in the box on the face.
   const drag = useRef<{ y: number; pos: number; id: number; active: boolean } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     drag.current = { y: e.clientY, pos: posRef.current, id: e.pointerId, active: false };
@@ -793,7 +568,7 @@ export function FrameWheel() {
     const d = drag.current;
     if (!d) return;
     const dy = e.clientY - d.y;
-    if (!d.active && Math.abs(dy) > 8) {
+    if (!d.active && Math.abs(dy) > 8 * L.k) {
       d.active = true;
       draggingRef.current = true;
       discRef.current?.setPointerCapture(d.id);
@@ -809,7 +584,7 @@ export function FrameWheel() {
     drag.current = null;
     if (!d?.active) return;
     draggingRef.current = false;
-    commit(Math.round(posRef.current));
+    commit(Math.round(posRef.current), chosen);
   };
 
   // Mouse wheel / trackpad: one frame per notch (non-passive, so the page doesn't scroll).
@@ -826,11 +601,11 @@ export function FrameWheel() {
       lastStep = now;
       const dir = Math.sign(acc);
       acc = 0;
-      commit(Math.round(targetRef.current) + dir);
+      commit(Math.round(targetRef.current) + dir, chosen);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [commit]);
+  }, [commit, chosen]);
 
   const variants = frame.variants;
   const current = variants.find((v) => v.id === selectedVariantId) ?? variants[0];
@@ -851,7 +626,8 @@ export function FrameWheel() {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
-      aria-label="फ्रेम चुनिए"
+      role="group"
+      aria-label={t.chooseFrame}
     >
       {size.W > 0 ? (
         <>
@@ -907,7 +683,7 @@ export function FrameWheel() {
                 className="pointer-events-none absolute rounded-2xl bg-white/90 shadow-[0_8px_28px_rgba(0,0,0,0.35)] ring-1 ring-white"
                 style={{
                   // Same proportions as the frame inside it, grown with it.
-                  left: s.x - (BOX_PAD + L.frameW / 2) * (1 + SELECT_GROW * s.sel),
+                  left: s.x - (BOX_PAD * L.k + L.frameW / 2) * (1 + SELECT_GROW * s.sel),
                   top: s.y - (L.box.h * (1 + SELECT_GROW * s.sel)) / 2,
                   width: L.box.w * (1 + SELECT_GROW * s.sel),
                   height: L.box.h * (1 + SELECT_GROW * s.sel),
@@ -936,7 +712,7 @@ export function FrameWheel() {
                   src={`/images/frame-shadow-${tone}.png`}
                   alt=""
                   draggable={false}
-                  className="pointer-events-none absolute select-none"
+                  className="pointer-events-none absolute max-w-none select-none"
                   style={{
                 // 800×380 image in the dial's three-quarter view (front band
                 // lower left, arms to the upper right), with a 40 px margin for
@@ -953,75 +729,78 @@ export function FrameWheel() {
             ),
           )}
 
-          <PreviewCanvas
-            L={L}
-            slots={slots}
-            selectedFrameId={selectedFrameId}
-            selectedVariantId={selectedVariantId}
-            pinned={favMode}
+          <FramePreviews
+            W={L.W}
+            H={L.H}
+            items={slots
+              .filter((s) => s.model > 0)
+              .map((s) => ({
+                key: s.idx,
+                frame: s.entry.frame,
+                variant: variantOf(s.entry.frame),
+                x: s.x,
+                y: s.y,
+                width: s.w * s.model,
+              }))}
             invalidateRef={invalidateRef}
           />
 
           {/* Touch targets: frame + its name to the right; the selected one
               (inside the box) also shows its details under the name. */}
           {slots.map((s) => {
-            const h = s.w * 0.5;
+            const { frame, product } = s.entry;
+            const h = Math.max(s.w * 0.5, 40 * L.k);
             const boxed = s.sel > 0.5;
-            const isProduct = boxed && product && product.frameId === s.frame.id;
+            const shown = suggestions.findLast((x) => x.frameId === frame.id);
             const details = !boxed
               ? []
-              : isProduct && product
-                ? [
-                    [product.brand, product.price != null ? formatRupees(product.price) : null]
-                      .filter(Boolean)
-                      .join(" · "),
-                    [
-                      product.shape ? SHAPE_LABEL[product.shape] ?? product.shape : null,
-                      product.total ? `${(product.index ?? 0) + 1} / ${product.total}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · "),
-                  ].filter(Boolean)
-                : favMode
-                  ? [`${s.frame.variants[0].name} · ${Math.round(s.frame.fit.frameWidthMm)} mm`]
-                  : [`${Math.round(s.frame.fit.frameWidthMm)} mm · ${s.frame.variants.length} रंग`];
+              : [
+                  product ? `${product.brand} · ${formatRupees(product.price)}` : null,
+                  shown?.total
+                    ? `${t.shapes[shown.shape ?? ""] ?? shown.shape ?? ""} · ${(shown.index ?? 0) + 1} / ${shown.total}`
+                    : `${Math.round(frame.fit.frameWidthMm)} mm · ${t.colours(frame.variants.length)}`,
+                ].filter((x) => x !== null);
             return (
               <button
                 key={s.idx}
                 type="button"
-                onClick={() => commit(s.idx)}
-                aria-pressed={s.centre}
-                aria-label={s.frame.name}
+                onClick={() => commit(s.idx, true)}
+                aria-pressed={boxed}
+                aria-label={product?.name ?? frame.name}
                 className="pointer-events-auto absolute flex items-center text-left"
                 style={{
-                  left: s.x - s.w / 2 - 4,
-                  top: s.y - Math.max(h, 40) / 2 - 4,
-                  height: Math.max(h, 40) + 8,
+                  left: s.x - s.w / 2 - 4 * L.k,
+                  top: s.y - h / 2 - 4 * L.k,
+                  height: h + 8 * L.k,
                   opacity: s.opacity,
-                  columnGap: LABEL_GAP - 4,
+                  columnGap: (LABEL_GAP - 4) * L.k,
                 }}
               >
-                <span className="relative block shrink-0" style={{ width: s.w + 8, height: h }}>
+                <span className="relative block shrink-0" style={{ width: s.w + 8 * L.k, height: s.w * 0.5 }}>
                   {s.glyph > 0 ? (
                     <FrameGlyph
-                      shape={shapeOf(s.frame)}
+                      shape={shapeOf(frame)}
                       color="rgba(255,255,255,0.85)"
                       className="absolute inset-x-1 top-1/2 h-[70%] -translate-y-1/2"
                     />
                   ) : null}
                 </span>
-                <span className="flex flex-col gap-0.5" style={{ width: L.labelW }}>
+                <span
+                  className="flex flex-col gap-0.5"
+                  // The lowest name wraps early: the My picks heart is beside it.
+                  style={{ width: s.y > L.H * 0.8 ? 88 * L.k : L.labelW }}
+                >
                   <span
                     className={`flex items-center gap-1.5 leading-tight ${
-                      boxed ? "text-[15px] font-semibold text-zinc-900" : "text-xs font-medium text-white/85"
+                      boxed ? "text-[0.9375rem] font-semibold text-zinc-900" : "text-xs font-medium text-white/85"
                     }`}
                   >
                     {/* Nothing before the name: it lines up with the details
                         under it. A favourite's heart follows the name (the
                         boxed frame has its own heart button instead). */}
-                    <span className="line-clamp-2">{isProduct && product ? product.name : s.frame.name}</span>
-                    {!boxed && (favMode || favFrames.has(s.frame.id)) ? (
-                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 text-rose-500" fill="currentColor" aria-label="पसंद">
+                    <span className="line-clamp-2">{product?.name ?? frame.name}</span>
+                    {!boxed && favFrames.has(frame.id) ? (
+                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 text-rose-500" fill="currentColor" aria-label={t.liked}>
                         <path d={HEART} />
                       </svg>
                     ) : null}
@@ -1042,6 +821,7 @@ export function FrameWheel() {
               L={L}
               frameId={frame.id}
               frameIdx={selIdx}
+              count={n}
               variants={variants}
               currentId={current.id}
               onPick={setVariant}
@@ -1055,26 +835,27 @@ export function FrameWheel() {
             .filter((s) => s.sel > 0.5)
             .map((s) => {
               const grow = 1 + SELECT_GROW * s.sel;
-              const key = keyOf(s.frame);
-              const fav = favSet.has(key);
+              const f = s.entry.frame;
+              const key = favKey(f.id, variantOf(f).id);
+              const fav = favourites.includes(key);
               return (
                 <button
                   key={`heart-${s.idx}`}
                   type="button"
                   onClick={() => toggleFavourite(key)}
                   aria-pressed={fav}
-                  aria-label={fav ? "पसंदीदा से हटाएँ" : "पसंदीदा में जोड़ें"}
-                  className="pointer-events-auto absolute z-20 grid h-7 w-7 place-items-center rounded-full transition-transform active:scale-90"
+                  aria-label={t.like}
+                  className="pointer-events-auto absolute z-20 grid h-7 w-7 place-items-center rounded-full before:absolute before:-inset-2.5 transition-transform active:scale-90"
                   style={{
                     // Box: left = x − (pad + frameW/2)·grow, width = box.w·grow.
-                    left: s.x - (BOX_PAD + L.frameW / 2) * grow + L.box.w * grow - HEART_SIZE - 4,
-                    top: s.y - (L.box.h * grow) / 2 + 4,
+                    left: s.x - (BOX_PAD * L.k + L.frameW / 2) * grow + L.box.w * grow - (HEART_SIZE + 4) * L.k,
+                    top: s.y - (L.box.h * grow) / 2 + 4 * L.k,
                     opacity: s.sel * s.opacity,
                   }}
                 >
                   <svg
                     viewBox="0 0 24 24"
-                    className={`h-[18px] w-[18px] ${fav ? "text-rose-500" : "text-zinc-500"}`}
+                    className={`h-[1.125rem] w-[1.125rem] ${fav ? "text-rose-500" : "text-zinc-500"}`}
                     fill={fav ? "currentColor" : "none"}
                     stroke="currentColor"
                     strokeWidth={fav ? 0 : 1.8}
@@ -1089,20 +870,14 @@ export function FrameWheel() {
         </>
       ) : null}
     </div>
-      {/* Favourites: bottom-right corner of the mirror. A white outline
-          heart with a red count badge; turns the dial to only the favourites
-          and back (a soft white disc behind the heart while they're
-          showing). Outside the dial's layer and above the assistant overlay
+      {/* My picks: bottom-right corner of the mirror. A white outline heart
+          with a red count badge. Outside the dial's layer and above the assistant overlay
           (z-40), whose bottom vignette otherwise greys it. */}
       <button
         type="button"
-        onClick={toggleFavView}
-        disabled={favourites.length === 0}
-        aria-pressed={favMode}
-        aria-label={favMode ? "सभी फ्रेम दिखाएँ" : "पसंदीदा फ्रेम दिखाएँ"}
-        className={`pointer-events-auto absolute bottom-3 right-3 z-50 grid h-14 w-14 place-items-center rounded-full text-white transition sm:bottom-4 sm:right-4 ${
-          favMode ? "bg-white/20 ring-1 ring-white/60" : ""
-        }`}
+        onClick={() => useKioskStore.getState().setView("picks")}
+        aria-label={`${t.myPicks} (${favourites.length})`}
+        className="pointer-events-auto absolute bottom-3 right-3 z-50 grid h-14 w-14 place-items-center rounded-full text-white transition active:scale-95 sm:bottom-4 sm:right-4"
       >
         <svg
           viewBox="0 0 24 24"
@@ -1118,7 +893,7 @@ export function FrameWheel() {
           <path d={HEART} />
         </svg>
         {favourites.length > 0 ? (
-          <span className="absolute right-0.5 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-red-500 px-1 text-[11px] font-semibold leading-none text-white tabular-nums shadow">
+          <span className="absolute right-0.5 top-0.5 grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-red-500 px-1 text-[0.6875rem] font-semibold leading-none text-white tabular-nums shadow">
             {favourites.length}
           </span>
         ) : null}

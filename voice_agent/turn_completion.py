@@ -17,6 +17,7 @@ customer resumes, their words join the same turn.
 
 import asyncio
 import re
+from collections.abc import Callable
 
 from loguru import logger
 
@@ -41,17 +42,39 @@ CONTINUATION = {
 }
 _PUNCT = "।.,?!…:;-—\"'"
 
+# Right after one of our short questions: "पार्टी में", "office का" are whole
+# answers, while these still wait for the answer itself.
+ANSWER_ENDS = {"में", "का", "की", "के", "को", "से", "mein", "ka", "ke", "ko", "se"}
+ANSWER_WAITS = {"नाम", "मैं", "बजट", "naam", "name", "main", "budget", "is", "i'm", "am", "under", "around", "about"}
+# Alone, these answer nothing: a leftover of the sentence before, or someone else's.
+SAYS_NOTHING = (CONTINUATION - {"एक", "ek"}) | {"तक", "tak", "है", "hai", "हूँ", "हैं", "मैं", "main", "i", "is", "it"}
 
-def looks_incomplete(text: str) -> bool:
-    """True if a transcript clearly stops mid-sentence."""
+
+def _words(text: str) -> list[str]:
+    return [w for w in (w.strip(_PUNCT) for w in text.lower().split()) if w]
+
+
+def is_answer(text: str) -> bool:
+    """Can this be the reply to a question we just asked? One word is enough
+    ("5000", "office", "रोहन") unless it says nothing by itself."""
+    return any(w not in SAYS_NOTHING for w in _words(text))
+
+
+def looks_incomplete(text: str, answering: bool = False) -> bool:
+    """True if a transcript clearly stops mid-sentence. `answering`: it is
+    the reply to one of the onboarding questions."""
     t = text.strip()
     if not t or t.endswith("?"):
         return False
-    words = [w.strip(_PUNCT) for w in t.split()]
-    words = [w for w in words if w]
+    words = _words(t)
     if not words:
         return False
-    if words[-1].lower() in CONTINUATION:
+    if answering and len(words) > 1:
+        if words[-1] in ANSWER_WAITS:
+            return True
+        if words[-1] in ANSWER_ENDS and len(words) <= 4 and is_answer(t):
+            return False
+    if words[-1] in CONTINUATION:
         # A lone word ("ये", "कुछ") can be a whole reply to a question.
         return len(words) > 1
     # Phone number being dictated: 1–9 digits so far after "नंबर/number".
@@ -74,6 +97,8 @@ class HindiAwareTurnStopStrategy(ExternalUserTurnStopStrategy):
         super().__init__(**kwargs)
         self._hold_s = self.HOLD_S if hold_s is None else hold_s
         self._extra_incomplete = extra_incomplete
+        #: While this returns True the customer is answering an onboarding question.
+        self.asking: Callable[[], bool] = lambda: False
         self._hold: asyncio.Task | None = None
         self.held = 0
 
@@ -101,7 +126,7 @@ class HindiAwareTurnStopStrategy(ExternalUserTurnStopStrategy):
             self._cancel_hold()
 
     def _incomplete(self, text: str) -> bool:
-        if looks_incomplete(text):
+        if looks_incomplete(text, answering=self.asking()):
             return True
         try:
             return bool(self._extra_incomplete and self._extra_incomplete(text))
