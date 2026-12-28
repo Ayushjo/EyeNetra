@@ -73,9 +73,9 @@ export function TextComposer() {
   return (
     // Full-width strip: it must not swallow clicks meant for the corners
     // (the talk/type switch sits bottom-left) — only its contents take them.
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 px-3 pb-3 sm:gap-3 sm:pb-5">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 pb-3 sm:gap-3 sm:pb-4">
       {replies.length ? (
-        <div className="pointer-events-auto flex max-w-3xl flex-wrap justify-center gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5 sm:gap-2">
           {replies.map((r) => (
             <button
               key={typeof r === "string" ? r : r.label}
@@ -94,9 +94,9 @@ export function TextComposer() {
           e.preventDefault();
           submit(draft);
         }}
-        // Upright there is no room beside it: it sits between the talk/type
-        // switch and the My picks heart.
-        className="pointer-events-auto flex w-full max-w-xl items-center gap-2 portrait:ml-[12rem] portrait:mr-[4rem] portrait:w-auto portrait:max-w-none portrait:self-stretch rounded-full bg-white/90 p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.28)] ring-1 ring-black/5 backdrop-blur-md"
+        // Beside the talk/type switch; upright it also leaves room for the
+        // My picks heart.
+        className="pointer-events-auto ml-[12rem] flex items-center gap-2 self-stretch portrait:mr-[4rem] rounded-full bg-white/90 p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.28)] ring-1 ring-black/5 backdrop-blur-md"
       >
         {/* The assistant's state: thinking = a pulsing ring and a slightly
             larger orb (replaces the old typing dots); replying = it moves. */}

@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "@/components/StageHints";
-import { isBrightSky, Sky } from "@/components/kiosk/Sky";
+import { isBrightSky } from "@/components/kiosk/Sky";
 import { LanguageSwitch } from "@/components/kiosk/ui";
 import { VoiceOrb } from "@/components/voice/VoiceOrb";
 import { useFriendlyError } from "@/components/voice/VoiceStageOverlay";
-import { useSky } from "@/hooks/useSky";
+import type { useSky } from "@/hooks/useSky";
 import { dayPart, skyKind } from "@/lib/sky";
 import { useStrings } from "@/lib/strings";
 import { useKioskStore } from "@/store/kioskStore";
@@ -81,9 +81,10 @@ function NameField({ heard, onName, onTyping }: { heard: string; onName: (name: 
  * Before the mirror: one touch, then the assistant asks up to four questions
  * (voice_agent/flow.py decides which). Everything can be answered by voice or
  * by touch, and skipped. The camera stays off until they are done.
+ * The sky behind it is the screen's own (TryOnStage) and stays.
  * `opening`: they are, and the mirror isn't ready to be seen yet.
  */
-export function Onboarding({ opening }: { opening: boolean }) {
+export function Onboarding({ opening, sky }: { opening: boolean; sky: ReturnType<typeof useSky> }) {
   const t = useStrings();
   const step = useKioskStore((s) => s.step);
   const lang = useKioskStore((s) => s.lang);
@@ -96,7 +97,7 @@ export function Onboarding({ opening }: { opening: boolean }) {
   const errorMessage = useVoiceStore((s) => s.errorMessage);
   const inputMode = useUiStore((s) => s.inputMode);
   const reason = useFriendlyError(errorMessage);
-  const { weather, minute, known } = useSky();
+  const { weather, minute, known } = sky;
   const bright = isBrightSky(minute, weather);
 
   // Stays a moment longer to fade into the mirror.
@@ -199,7 +200,6 @@ export function Onboarding({ opening }: { opening: boolean }) {
       className={`absolute inset-0 z-[65] overflow-hidden transition-opacity ${shown ? "opacity-100" : "pointer-events-none opacity-0"}`}
       style={{ transitionDuration: shown ? "0ms" : `${FADE_MS}ms` }}
     >
-      <Sky weather={weather} minute={minute} />
       <div className={`absolute inset-0 flex flex-col items-center px-8 text-center ${ink}`}>
         {/* The assistant keeps its place; only the words under it change. */}
         <VoiceOrb className="mt-[3.5rem] block portrait:mt-[17rem] h-[21rem] w-[21rem] shrink-0" look={step === "start" ? "listening" : undefined} />

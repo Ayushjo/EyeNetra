@@ -65,9 +65,9 @@ const FROST_RIM_SRC = "/images/wheel-frost-rim.png";
  * black inside the selection box) or "dark" (black everywhere).
  */
 const DISC_SHADOW_TONE: "light" | "dark" = "dark";
-/** Dark tint: alpha at the centre and at the rim. */
-const TINT_CENTRE = 0.6;
-const TINT_RIM = 0.38;
+/** Dark tint: alpha at the centre and at the rim. Dense enough that the sun behind it is no blot. */
+const TINT_CENTRE = 0.84;
+const TINT_RIM = 0.74;
 // ============================================================================
 /** Selection box: inner padding, name/details width, gap to the colours (px). */
 const BOX_PAD = 12;
@@ -725,7 +725,7 @@ export function FrameWheel() {
             <div
               className="pointer-events-none absolute inset-0 rounded-full border border-white/15"
               style={{
-                background: `radial-gradient(circle closest-side, rgba(14,14,18,${TINT_CENTRE}) 0%, rgba(14,14,18,${(TINT_CENTRE + TINT_RIM) / 2}) 55%, rgba(14,14,18,${TINT_RIM}) 100%)`,
+                background: `radial-gradient(circle closest-side, rgba(20,20,36,${TINT_CENTRE}) 0%, rgba(20,20,36,${(TINT_CENTRE + TINT_RIM) / 2}) 55%, rgba(20,20,36,${TINT_RIM}) 100%)`,
                 boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08)",
               }}
             />
@@ -950,7 +950,7 @@ export function FrameWheel() {
         type="button"
         onClick={() => useKioskStore.getState().setView("picks")}
         aria-label={`${t.myPicks} (${favourites.length})`}
-        className="pointer-events-auto absolute bottom-3 right-3 z-50 grid h-14 w-14 place-items-center rounded-full text-white transition active:scale-95 sm:bottom-4 sm:right-4"
+        className="pointer-events-auto absolute bottom-3 right-3 z-50 grid h-14 w-14 place-items-center rounded-full text-white transition active:scale-95 sm:bottom-4 sm:right-4 portrait:right-[2rem]"
       >
         <svg
           viewBox="0 0 24 24"

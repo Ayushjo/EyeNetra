@@ -4,10 +4,11 @@ import { useEffect, useRef } from "react";
 import { sunAt, type Weather } from "@/lib/sky";
 
 /**
- * The backdrop of the onboarding: the sky over the shop right now. Sun or
+ * The backdrop of the kiosk: the sky over the shop right now. Sun or
  * moon where it stands at this hour, and the clouds, rain or fog outside.
- * The camera is off while this shows, so the GPU is free for it; still drawn
- * small (≤ 1280 px) at 30 fps. Without WebGL the plain gradient stays.
+ * Drawn small (≤ 1280 px) at 30 fps. `calm`: the camera is on, and face
+ * tracking needs the GPU, so it is drawn smaller and slower; clouds are soft
+ * and drift slowly enough not to show it. Without WebGL a plain colour stays.
  */
 
 const VERT = `
@@ -117,10 +118,10 @@ void main() {
 /** Words on this sky are dark (bright sky) or white. */
 export const isBrightSky = (minute: number, w: Weather) => sunAt(minute, w).height > 0.3 && w.rain < 0.3;
 
-export function Sky({ weather, minute }: { weather: Weather; minute: number }) {
+export function Sky({ weather, minute, calm = false }: { weather: Weather; minute: number; calm?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const now = useRef({ weather, minute });
-  now.current = { weather, minute };
+  const now = useRef({ weather, minute, calm });
+  now.current = { weather, minute, calm };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -161,9 +162,11 @@ export function Sky({ weather, minute }: { weather: Weather; minute: number }) {
     let raf = 0;
     const draw = (t: number) => {
       raf = requestAnimationFrame(draw);
-      if (t - last < (still ? 1000 : 32)) return;
+      // Rain is fine and fast: calm, it still needs more dots and pictures than clouds.
+      const { calm: easy, weather: over } = now.current;
+      if (t - last < (still ? 1000 : !easy ? 32 : over.rain ? 40 : 80)) return;
       last = t;
-      const scale = Math.min(1, 1280 / Math.max(1, canvas.clientWidth));
+      const scale = Math.min(1, (easy && !over.rain ? 720 : 1280) / Math.max(1, canvas.clientWidth, canvas.clientHeight));
       const w = Math.max(1, Math.round(canvas.clientWidth * scale));
       const h = Math.max(1, Math.round(canvas.clientHeight * scale));
       if (canvas.width !== w || canvas.height !== h) {

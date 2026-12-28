@@ -19,7 +19,7 @@ export function CameraProblem({
   const c = t.camera[status];
   return (
     <div
-      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-[1.2rem] bg-[radial-gradient(ellipse_at_top,#3f3f46_0%,#18181b_55%,#09090b_100%)] p-[2rem] text-center text-white"
+      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-[1.2rem] bg-zinc-950/70 p-[2rem] text-center text-white"
       role="status"
     >
       <h2 className="text-[3.2rem] font-semibold leading-tight">{c.title}</h2>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { VoiceStageOverlay } from "@/components/voice/VoiceStageOverlay";
+import { PictureOverlay, VoiceStageOverlay } from "@/components/voice/VoiceStageOverlay";
 import { FrameWheel } from "@/components/FrameWheel";
 import { useVoiceStore, voiceLevels, type ConversationStage, type VoicePhase } from "@/store/voiceStore";
 import { useUiStore } from "@/store/uiStore";
@@ -153,6 +153,9 @@ export default function DevVoice() {
         ))}
       </div>
       <div className="relative mx-auto aspect-[4/3] w-full max-w-4xl overflow-hidden rounded-2xl bg-gradient-to-br from-zinc-500 to-zinc-700 ring-1 ring-zinc-200">
+        <div className="absolute inset-x-0 bottom-40 top-0">
+          <PictureOverlay />
+        </div>
         <VoiceStageOverlay />
         <FrameWheel />
       </div>

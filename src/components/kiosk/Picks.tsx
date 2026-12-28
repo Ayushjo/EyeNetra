@@ -151,8 +151,8 @@ function PickCards({ codes }: { codes: boolean }) {
   );
 }
 
-/** A step over the mirror, which stays in view behind it. */
-const SCREEN = "absolute inset-0 z-[60] flex flex-col items-center justify-center gap-6 p-6 text-center text-white";
+/** A step in the mirror's place, on the sky; a veil keeps white words readable at noon. */
+const SCREEN = "absolute bg-[#10122c]/60 inset-0 z-[60] flex flex-col items-center justify-center gap-6 p-6 text-center text-white";
 
 function Heading({ title, body }: { title: string; body: string }) {
   return (
@@ -163,13 +163,13 @@ function Heading({ title, body }: { title: string; body: string }) {
   );
 }
 
-/** My picks: the hearted frames over the mirror. Tap one to wear it again. */
+/** My picks: the hearted frames. Tap one to wear it again. */
 export function PicksScreen() {
   const t = useStrings();
   const setView = useKioskStore((s) => s.setView);
   const any = useUiStore((s) => s.favourites.length > 0);
   return (
-    <div className={`${SCREEN} bg-zinc-950/65`} role="dialog" aria-label={t.yourPicks}>
+    <div className={SCREEN} role="dialog" aria-label={t.yourPicks}>
       <Heading title={any ? t.yourPicks : t.noPicks} body={any ? t.tapToWear : t.noPicksBody} />
       <PickCards codes={false} />
       <div className="flex gap-3">
@@ -208,7 +208,7 @@ export function PhoneScreen() {
     setView("staff");
   };
   return (
-    <div className={`${SCREEN} bg-zinc-950/75`} role="dialog" aria-label={t.phoneTitle}>
+    <div className={SCREEN} role="dialog" aria-label={t.phoneTitle}>
       <Heading title={t.phoneTitle} body={t.phoneBody} />
       <p className="flex h-16 w-[22rem] items-center justify-center gap-3 rounded-full bg-white/90 text-3xl font-semibold tabular-nums text-zinc-900" aria-live="polite">
         <span className="text-zinc-500">+91</span>
@@ -261,7 +261,7 @@ export function StaffScreen() {
   return (
     // Touching the screen (staff scrolling the cards) gives them the full time again.
     <div
-      className={`${SCREEN} bg-zinc-950/85`}
+      className={SCREEN}
       role="dialog"
       aria-label={t.staffTitle}
       onPointerDown={() => setLeft(STAFF_SCREEN_S)}
