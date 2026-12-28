@@ -32,6 +32,19 @@ export type TranscriptLine = {
   text: string;
 };
 
+/** The onboarding question on screen (flow.py ask_node). */
+export type OnboardingAsk = {
+  question: "name" | "name_check" | "need" | "use" | "budget";
+  text: string;
+  options: { id: string; label: string }[];
+  /** Name: show the box to type in (voice listens first). */
+  typing: boolean;
+  /** New for every question, also when the same one is asked again. */
+  seq: number;
+  /** The transcript line it followed: their last answer. */
+  after: number | null;
+};
+
 type VoiceState = {
   status: VoiceStatus;
   phase: VoicePhase;
@@ -43,17 +56,34 @@ type VoiceState = {
   botCaption: string;
   suggestions: TryOnSuggestion[];
   activeSku: string | null;
-  /** SKUs the customer said they like ("ye pasand hai"). */
-  picks: string[];
   /** Bumped on every try_on_frame so the stage can play the "frame drop". */
   dropSeq: number;
   /** Bumped on every like so the stage can play the heart burst. */
   likeSeq: number;
-  /** The customer finished (lead saved / goodbye) — show the summary. */
-  ended: boolean;
+  /**
+   * Which step the conversation is on (bot.py → flow.py "stage" event):
+   * ask (onboarding) · greet · info · prefs · show · end_of_list · liked · goodbye.
+   * Picks the quick replies in the assistant strip.
+   */
+  stage: ConversationStage | null;
+  ask: OnboardingAsk | null;
   connect: () => void;
   disconnect: () => void;
+  /** Send a typed message / quick reply (connects first if needed). */
+  send: (text: string) => void;
+  /** Tell the assistant about something done on screen (bot.py on_client_message). */
+  tell: (type: "onboarding" | "phone_asked", data: Record<string, unknown>) => void;
 };
+
+export type ConversationStage =
+  | "ask"
+  | "greet"
+  | "info"
+  | "prefs"
+  | "show"
+  | "end_of_list"
+  | "liked"
+  | "goodbye";
 
 export const useVoiceStore = create<VoiceState>(() => ({
   status: "idle",
@@ -64,12 +94,14 @@ export const useVoiceStore = create<VoiceState>(() => ({
   botCaption: "",
   suggestions: [],
   activeSku: null,
-  picks: [],
   dropSeq: 0,
   likeSeq: 0,
-  ended: false,
+  stage: null,
+  ask: null,
   connect: () => {},
   disconnect: () => {},
+  send: () => {},
+  tell: () => {},
 }));
 
 /**

@@ -110,11 +110,7 @@ TESTS = [
     dict(id="show_question", node="show", text="इसकी कीमत कितनी है?",
          expect=(None, {}), ents=[r"कीमत|keemat|kimat|price"]),
     dict(id="liked_exec", node="liked", text="हाँ, executive से बात करवा दीजिए।",
-         expect=("wants_executive", {}), ents=[r"executive|एग्जीक्यूटिव|एक्जीक्यूटिव"]),
-    dict(id="lead_contact", node="lead",
-         text="मेरा नाम राहुल शर्मा है, नंबर है नौ आठ सात छह पाँच चार तीन दो एक शून्य।",
-         expect=("save_contact", {"phone": "9876543210"}),
-         ents=[r"राहुल|rahul", r"शर्मा|sharma", r"9 ?8 ?7 ?6 ?5 ?4 ?3 ?2 ?1 ?0|नौ ?आठ ?सात"]),
+         expect=("show_staff", {}), ents=[r"executive|एग्जीक्यूटिव|एक्जीक्यूटिव"]),
 ]
 VOICES = ["shubh", "ritu"]
 
@@ -280,21 +276,18 @@ def node_for(name: str):
     frame = {"sku": "EN-1001", "name": "Classic Aviator", "brand": "Vincent Chase", "price": 1200,
              "shape": "aviator", "material": "metal", "gender": "male", "stock": 5}
     if name == "greet":
-        return sf.greet_node(), F.ROLE
+        return sf.greet_node(), sf.role
     if name == "prefs":
-        return sf.prefs_node(), F.ROLE
+        return sf.prefs_node(), sf.role
     if name == "show":
-        return sf.show_node([frame, frame], 0), F.ROLE
+        return sf.show_node([frame, frame], 0), sf.role
 
     class FM:  # minimal flow manager for the node builders
         state = {"frames": [frame], "idx": 0}
 
     if name == "liked":
         _, node = asyncio.run(sf._like_frame({}, FM()))
-        return node, F.ROLE
-    if name == "lead":
-        _, node = asyncio.run(sf._wants_executive({}, FM()))
-        return node, F.ROLE
+        return node, sf.role
     raise KeyError(name)
 
 

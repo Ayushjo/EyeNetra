@@ -250,6 +250,8 @@ export function freezeCaptureFromStage(
   } = useTryOnStore.getState();
 
   if (!hasFace || !landmarks) return null;
+  // No frame on the face yet: nothing to capture.
+  if (!selectedFrameId || !selectedVariantId) return null;
 
   const w = video.videoWidth || videoWidth;
   const h = video.videoHeight || videoHeight;
