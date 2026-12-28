@@ -2,21 +2,26 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef } from "react";
-import { FramePicker } from "@/components/FramePicker";
 import { LandmarkOverlay } from "@/components/LandmarkOverlay";
-import { TryOnControls } from "@/components/TryOnControls";
-import {
-  CaptureStudio,
-  freezeCaptureFromStage,
-} from "@/components/CaptureStudio";
+import { CaptureStudio } from "@/components/CaptureStudio";
 import { WebcamFeed } from "@/components/WebcamFeed";
+import { BrandMark, FramingHint } from "@/components/StageHints";
+import { FrameWheel } from "@/components/FrameWheel";
 import { VoiceStageOverlay } from "@/components/voice/VoiceStageOverlay";
+import { IdleGuard } from "@/components/kiosk/IdleGuard";
+import { PhoneScreen, PicksScreen, StaffScreen } from "@/components/kiosk/Picks";
+import { CameraProblem } from "@/components/kiosk/CameraProblem";
+import { Onboarding } from "@/components/kiosk/Onboarding";
 import { useTrackingSession } from "@/hooks/useTrackingSession";
 import { useLightEstimate } from "@/hooks/useLightEstimate";
 import { useAutoFitCalibration } from "@/hooks/useAutoFitCalibration";
 import { useEarTracking } from "@/hooks/useEarTracking";
+import { useFitProfileHydration } from "@/hooks/useFitProfileHydration";
+import { usePortrait } from "@/hooks/usePortrait";
 import { useWebcam } from "@/hooks/useWebcam";
 import { detectCapabilities } from "@/lib/capabilities";
+import { useStrings } from "@/lib/strings";
+import { useKioskStore } from "@/store/kioskStore";
 import { useTryOnStore } from "@/store/tryOnStore";
 
 const TryOnCanvas = dynamic(
@@ -24,37 +29,25 @@ const TryOnCanvas = dynamic(
   { ssr: false },
 );
 
-function StatusPanel({
-  title,
-  body,
-  actionLabel,
-  onAction,
-}: {
-  title: string;
-  body: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <div className="flex max-w-md flex-col items-center gap-4 rounded-2xl bg-white px-8 py-10 text-center shadow-lg">
-      <h2 className="text-xl font-semibold tracking-tight text-zinc-900">{title}</h2>
-      <p className="text-sm leading-relaxed text-zinc-500">{body}</p>
-      {actionLabel && onAction ? (
-        <button
-          type="button"
-          onClick={onAction}
-          className="mt-2 rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-700"
-        >
-          {actionLabel}
-        </button>
-      ) : null}
-    </div>
-  );
-}
+/** Upright: the mirror's height, down to behind the dial's rim (FrameWheel). */
+const MIRROR_H = "(100dvh - 21rem)";
 
+/**
+ * The mirror: camera, glasses, the dial and the assistant, as large as the
+ * screen allows at the camera's aspect ratio (landmarks ↔ pixels stay 1:1 —
+ * the picture itself is never cropped). On an upright screen the mirror is the
+ * upper part and shows the middle of that picture, which runs out past both
+ * sides; the dial and the assistant are below. My picks, the staff screen and the idle
+ * question open over it. The assistant's questions come first and cover the
+ * whole screen; the camera is off until they are done.
+ */
 export function TryOnStage() {
   const stageRef = useRef<HTMLDivElement>(null);
-  const { status, errorMessage, videoRef, start } = useWebcam();
+  const { status, errorMessage, videoRef, start, stop } = useWebcam();
+  const t = useStrings();
+  const portrait = usePortrait();
+  const view = useKioskStore((s) => s.view);
+  const step = useKioskStore((s) => s.step);
   const capabilities = useTryOnStore((s) => s.capabilities);
   const setCapabilities = useTryOnStore((s) => s.setCapabilities);
   const setMobilePerfMode = useTryOnStore((s) => s.setMobilePerfMode);
@@ -62,16 +55,13 @@ export function TryOnStage() {
   const videoWidth = useTryOnStore((s) => s.videoWidth);
   const videoHeight = useTryOnStore((s) => s.videoHeight);
 
-  const setCapture = useTryOnStore((s) => s.setCapture);
-
   useEffect(() => {
     const caps = detectCapabilities();
     setCapabilities({ webgl2: caps.webgl2, camera: caps.camera });
     setMobilePerfMode(caps.preferMobilePerf);
   }, [setCapabilities, setMobilePerfMode]);
 
-  // Apply ?frame=&variant= deep links — the /voice page navigates here with
-  // these params when the agent pushes a try_on_frame suggestion. Reads
+  // Apply ?frame=&variant= deep links (old /voice links). Reads
   // window.location directly instead of useSearchParams so the page needs
   // no Suspense boundary.
   useEffect(() => {
@@ -85,6 +75,17 @@ export function TryOnStage() {
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
+  // The camera runs only while the mirror is open: on after the questions,
+  // off again when the visit ends (also if it was still opening).
+  const lastStep = useRef(step);
+  useEffect(() => {
+    const opened = step === "mirror" && lastStep.current !== "mirror";
+    lastStep.current = step;
+    if (opened) void start();
+    else if (step !== "mirror" && status === "ready") stop();
+  }, [step, status, start, stop]);
+
+  useFitProfileHydration();
   useTrackingSession(videoRef, status === "ready");
   useLightEstimate(videoRef, status === "ready");
   useAutoFitCalibration(status === "ready");
@@ -95,105 +96,123 @@ export function TryOnStage() {
   const stageAspect =
     videoWidth > 0 && videoHeight > 0 ? videoWidth / videoHeight : 4 / 3;
 
+  const coverW = `max(100vw - 2rem, ${MIRROR_H} * ${stageAspect})`;
+
+  const mirrorOn = status === "ready" && !webglBlocked && step === "mirror";
+  // Asked to open, nothing to see yet: the assistant stays on screen.
+  const opening =
+    step === "mirror" &&
+    (status === "idle" || status === "requesting" ||
+      (mirrorOn && (trackingStatus === "loading" || trackingStatus === "idle")));
+
   return (
-    <div className="space-y-4">
+    <>
       <CaptureStudio />
       <div
-        id="tryon-stage"
-        ref={stageRef}
-        className="relative mx-auto w-full max-w-4xl overflow-hidden rounded-2xl bg-zinc-100 shadow-sm ring-1 ring-zinc-200"
-        style={{ aspectRatio: `${stageAspect}` }}
+        className="kiosk relative flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-zinc-950 p-4 text-zinc-100"
+        onContextMenu={(e) => e.preventDefault()}
       >
-        {/* Always mounted so getUserMedia can attach before ready UI. */}
-        <WebcamFeed
-          videoRef={videoRef}
-          className={`absolute inset-0 ${status === "ready" ? "" : "invisible"}`}
-        />
-
-        {status === "ready" && !webglBlocked ? (
-          <>
-            <LandmarkOverlay />
-            <TryOnCanvas />
-            <VoiceStageOverlay />
-            {trackingStatus === "loading" ? (
-              <div className="absolute inset-0 z-40 flex items-center justify-center bg-white/40 backdrop-blur-[2px]">
-                <div className="rounded-xl bg-white px-5 py-4 text-sm text-zinc-700 shadow-lg ring-1 ring-zinc-200">
-                  Loading face tracker…
-                </div>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-
-        {status !== "ready" ? (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-zinc-50 p-6">
-            {status === "idle" ? (
-              <StatusPanel
-                title="Virtual try-on"
-                body="Allow camera access to try on frames in real time. Video stays on your device."
-                actionLabel="Enable camera"
-                onAction={() => void start()}
-              />
-            ) : null}
-            {status === "requesting" ? (
-              <StatusPanel
-                title="Requesting camera…"
-                body="Check the browser prompt and choose Allow."
-              />
-            ) : null}
-            {status === "denied" ? (
-              <StatusPanel
-                title="Camera blocked"
-                body={
-                  errorMessage ??
-                  "Permission was denied. Update site settings, then try again."
+        <div
+          className="relative overflow-hidden rounded-3xl bg-zinc-900 shadow-2xl ring-1 ring-white/10"
+          style={
+            portrait
+              ? { width: "100%", height: "100%" }
+              : {
+                  aspectRatio: `${stageAspect}`,
+                  // As large as the screen allows: full width, or full height (less
+                  // the padding) — whichever binds first.
+                  width: `min(100%, calc((100dvh - 2rem) * ${stageAspect}))`,
                 }
-                actionLabel="Try again"
-                onAction={() => void start()}
+          }
+        >
+          {/* The window onto the picture: all of it, or upright its middle. */}
+          <div
+            className={`absolute inset-x-0 top-0 overflow-hidden ${portrait ? "" : "bottom-0"}`}
+            style={portrait ? { height: `calc(${MIRROR_H})` } : undefined}
+          >
+            <div
+              id="tryon-stage"
+              ref={stageRef}
+              className={portrait ? "absolute" : "absolute inset-0"}
+              style={
+                portrait
+                  ? {
+                      // Covers the window at the camera's own shape, centred.
+                      aspectRatio: `${stageAspect}`,
+                      width: coverW,
+                      left: `calc((100% - ${coverW}) / 2)`,
+                      top: `calc((${MIRROR_H} - ${coverW} / ${stageAspect}) / 2)`,
+                    }
+                  : undefined
+              }
+            >
+              {/* Always mounted so getUserMedia can attach before ready UI. */}
+              <WebcamFeed
+                videoRef={videoRef}
+                className={`absolute inset-0 ${status === "ready" ? "" : "invisible"}`}
               />
-            ) : null}
-            {status === "unsupported" ? (
-              <StatusPanel
-                title="Camera not supported"
-                body={
-                  errorMessage ??
-                  "This browser cannot access a webcam. Try Chrome, Safari, or Edge on HTTPS/localhost."
-                }
-              />
-            ) : null}
-            {status === "error" ? (
-              <StatusPanel
-                title="Camera unavailable"
-                body={errorMessage ?? "Could not start the camera."}
-                actionLabel="Retry"
-                onAction={() => void start()}
-              />
-            ) : null}
+              {mirrorOn ? (
+                <>
+                  <LandmarkOverlay />
+                  <TryOnCanvas />
+                </>
+              ) : null}
+            </div>
           </div>
-        ) : null}
-
-        {status === "ready" && webglBlocked ? (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-zinc-900/60 p-6">
-            <StatusPanel
-              title="WebGL2 required"
-              body="This try-on needs WebGL2 for 3D frame rendering. Try updating your browser or enabling hardware acceleration."
+          {/* Upright: the picture fades out under the dial. Reaches just past
+              its end, so no line shows there. */}
+          {portrait ? (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-30 bg-gradient-to-t from-zinc-900 from-10% to-transparent"
+              style={{ top: `calc(${MIRROR_H} - 6.5rem)`, height: "6.75rem" }}
             />
-          </div>
-        ) : null}
-      </div>
+          ) : null}
 
-      {status === "ready" && !webglBlocked ? (
-        <>
-          <TryOnControls
-            onCapture={() => {
-              if (!stageRef.current) return;
-              const snap = freezeCaptureFromStage(stageRef.current);
-              if (snap) setCapture(snap);
-            }}
-          />
-          <FramePicker />
-        </>
-      ) : null}
-    </div>
+          {mirrorOn ? (
+            <>
+              <FramingHint />
+              <VoiceStageOverlay />
+              {/* Out of sight behind the picks, whose cards look like its own. */}
+              <div className={`contents ${view === "mirror" ? "" : "invisible"}`}>
+                <FrameWheel />
+              </div>
+              {trackingStatus === "loading" ? (
+                <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/30 backdrop-blur-[2px]">
+                  <div className="flex items-center gap-3 rounded-full bg-white/90 px-5 py-2.5 text-sm font-medium text-zinc-800 shadow-lg">
+                    <span className="typing-dot h-2 w-2 rounded-full bg-zinc-500" aria-hidden />
+                    {t.preparing}
+                  </div>
+                </div>
+              ) : null}
+              <BrandMark />
+              {view === "picks" ? <PicksScreen /> : null}
+              {view === "phone" ? <PhoneScreen /> : null}
+              {view === "staff" ? <StaffScreen /> : null}
+              <IdleGuard />
+            </>
+          ) : null}
+        </div>
+
+        {/* The mirror should be open: why it can't be. */}
+        {step !== "mirror" || mirrorOn || opening ? null : (
+          <>
+            {status !== "ready" ? (
+              <CameraProblem
+                status={status as "denied" | "unsupported" | "error"}
+                errorMessage={errorMessage}
+                onRetry={() => void start()}
+              />
+            ) : (
+              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-zinc-950/90 text-center">
+                <h2 className="text-5xl font-semibold text-white">{t.no3d}</h2>
+                <p className="text-2xl text-zinc-200">{t.askStaff}</p>
+              </div>
+            )}
+            <BrandMark />
+          </>
+        )}
+        <Onboarding opening={opening} />
+      </div>
+    </>
   );
 }

@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 import { useTryOnStore } from "@/store/tryOnStore";
+import { useKioskStore } from "@/store/kioskStore";
+import { useUiStore } from "@/store/uiStore";
 import { useVoiceStore } from "@/store/voiceStore";
 
 /**
@@ -22,7 +24,7 @@ export function E2EHarness() {
       }),
       useTryOnStore.subscribe((s, p) => {
         if (s.selectedFrameId !== p.selectedFrameId)
-          log.push({ t: performance.now(), ev: "tryon:selected", detail: s.selectedFrameId });
+          log.push({ t: performance.now(), ev: "tryon:selected", detail: s.selectedFrameId ?? "" });
       }),
     ];
     // GlassesModel reports "[EyeNetra:pivot] confirmed for <glb>" once a
@@ -33,7 +35,13 @@ export function E2EHarness() {
         log.push({ t: performance.now(), ev: "glasses:mounted", detail: args[0].slice(31) });
       info(...args);
     };
-    (window as unknown as Record<string, unknown>).__e2e = { tryOn: useTryOnStore, voice: useVoiceStore, log };
+    (window as unknown as Record<string, unknown>).__e2e = {
+      tryOn: useTryOnStore,
+      voice: useVoiceStore,
+      ui: useUiStore,
+      kiosk: useKioskStore,
+      log,
+    };
     return () => {
       unsubs.forEach((u) => u());
       console.info = info;

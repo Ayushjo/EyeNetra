@@ -8,6 +8,7 @@ Load once on import; call reload_catalogue() to refresh from disk.
 
 import csv
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,6 +22,36 @@ _LEADS_FILE = Path(__file__).parent / "leads.json"
 _frames: list[dict] = []
 _lenses: list[dict] = []
 _tryon_map: dict[str, dict] = {}
+# SKU → where it suits: "office", "everyday", "going_out", best first.
+_frame_uses: dict[str, list[str]] = {}
+# try-on frame id → [{"id": variant id, "name": colour name}], read from the
+# web app's own frame list so the agent offers exactly the colours it can show.
+_tryon_colours: dict[str, list[dict]] = {}
+
+_WEB_FRAME_FILES = [
+    Path(__file__).parent.parent / "src" / "data" / name
+    for name in ("frames.ts", "realFrames.generated.ts", "downloadedFrames.ts")
+]
+# A frame is `id, name, glbPath`; each of its colours is `id, name, frameColor`
+# (keys quoted in the generated files, bare in frames.ts).
+_ID_NAME = re.compile(
+    r'"?id"?\s*:\s*"([^"]+)",\s*"?name"?\s*:\s*"([^"]+)",\s*"?(glbPath|frameColor)"?\s*:'
+)
+
+
+def _load_tryon_colours() -> dict[str, list[dict]]:
+    colours: dict[str, list[dict]] = {}
+    for path in _WEB_FRAME_FILES:
+        if not path.exists():
+            continue
+        current = None
+        for m in _ID_NAME.finditer(path.read_text(encoding="utf-8")):
+            item_id, name, kind = m.groups()
+            if kind == "glbPath":
+                current = colours.setdefault(item_id, [])
+            elif current is not None:
+                current.append({"id": item_id, "name": name})
+    return colours
 
 
 # ---------------------------------------------------------------------------
@@ -29,7 +60,7 @@ _tryon_map: dict[str, dict] = {}
 
 def reload_catalogue() -> None:
     """Load (or reload) frames, lenses and the try-on map from CSV files."""
-    global _frames, _lenses, _tryon_map
+    global _frames, _lenses, _tryon_map, _tryon_colours, _frame_uses
 
     frames_path = _DATA_DIR / "frames.csv"
     lenses_path = _DATA_DIR / "lenses.csv"
@@ -64,6 +95,15 @@ def reload_catalogue() -> None:
                     "tryon_frame_id": row["tryon_frame_id"],
                     "tryon_variant_id": row["tryon_variant_id"],
                 }
+    _tryon_colours = _load_tryon_colours()
+
+    # Which frame suits which use — the shop's own judgement, edited by hand.
+    # A missing file only means the answer doesn't change the order.
+    _frame_uses = {}
+    uses_path = _DATA_DIR / "frame_uses.csv"
+    if uses_path.exists():
+        with open(uses_path, newline="", encoding="utf-8") as f:
+            _frame_uses = {row["sku"].upper(): row["uses"].split() for row in csv.DictReader(f)}
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +215,22 @@ def resolve_tryon(sku: str) -> dict | None:
     store SKU, or None if the SKU has no mapped 3D model yet.
     """
     return _tryon_map.get(sku.upper())
+
+
+def frame_uses(sku: str) -> list[str]:
+    """Where a frame suits ("office", "everyday", "going_out"), best first."""
+    return _frame_uses.get(sku.upper(), [])
+
+
+def tryon_colours(sku: str) -> list[dict]:
+    """
+    Colours the try-on screen can show for a store SKU, as
+    [{"id": variant id, "name": colour name}], or [] if it has no 3D model.
+    """
+    target = resolve_tryon(sku)
+    if target is None:
+        return []
+    return _tryon_colours.get(target["tryon_frame_id"], [])
 
 
 def create_lead(
