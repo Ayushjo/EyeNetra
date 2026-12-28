@@ -105,7 +105,8 @@ export function TryOnStage() {
     videoWidth > 0 && videoHeight > 0 ? videoWidth / videoHeight : 4 / 3;
 
   const win = WINDOW[portrait ? "portrait" : "landscape"];
-  const coverW = `max(${win.w}, ${win.h} * ${stageAspect})`;
+  // 2 px over, so rounding never leaves a line at the window's edge.
+  const coverW = `(max(${win.w}, ${win.h} * ${stageAspect}) + 2px)`;
 
   const mirrorOn = status === "ready" && !webglBlocked && step === "mirror";
   // Asked to open, nothing to see yet: the assistant stays on screen.
@@ -146,7 +147,7 @@ export function TryOnStage() {
               style={{
                 // Covers the window at the camera's own shape, centred.
                 aspectRatio: `${stageAspect}`,
-                width: coverW,
+                width: `calc(${coverW})`,
                 left: `calc((100% - ${coverW}) / 2)`,
                 top: `calc((${win.h} - ${coverW} / ${stageAspect}) / 2)`,
               }}
