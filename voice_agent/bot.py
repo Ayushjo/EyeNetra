@@ -36,7 +36,6 @@ from pipecat.frames.frames import (
     TTSTextFrame,
     UserStoppedSpeakingFrame,
 )
-from pipecat.utils.text.base_text_aggregator import TextType
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIServerMessageFrame
 from pipecat.pipeline.pipeline import Pipeline
@@ -465,7 +464,9 @@ class CaptionOnlyTTS(FrameProcessor):
         text = text.strip()
         if not text:
             return
-        frame = TTSTextFrame(text, text_type=TextType.SENTENCE)
+        # Positional: Pipecat versions name this field differently
+        # (text_type / aggregated_by); the value is the same.
+        frame = TTSTextFrame(text, "sentence")
         frame.append_to_context = append_to_context
         await self.push_frame(frame)
 

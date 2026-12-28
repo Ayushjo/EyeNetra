@@ -280,13 +280,13 @@ const CONTEXT_RESTORE_WAIT_MS = 1000;
 
 /**
  * Most pixels the 3D canvas renders per frame (MSAA, tone mapping, the video
- * background). The mirror can fill a large screen now; a flat 1.5× device
- * pixel ratio there meant ~2.2 MP a frame on an integrated GPU, and that GPU
- * time also delays the tracker's frame readback.
+ * background). One Full HD picture: enough to show a 1080p camera pixel for
+ * pixel (the old 1.4 MP cap shrank it, and the full-screen mirror looked
+ * blurred). More would only cost GPU time the tracker also needs.
  */
-const MAX_RENDER_PIXELS = 1.4e6;
+const MAX_RENDER_PIXELS = 1920 * 1080;
 
-/** Device pixel ratio for the canvas: ≤ 1.5, ≤ the screen's, within budget. */
+/** Device pixel ratio for the canvas: ≤ 2, ≤ the screen's, within budget. */
 function useRenderDpr(ref: React.RefObject<HTMLDivElement | null>): number {
   const [dpr, setDpr] = useState(1);
   useEffect(() => {
@@ -295,7 +295,7 @@ function useRenderDpr(ref: React.RefObject<HTMLDivElement | null>): number {
     const update = () => {
       const { width, height } = el.getBoundingClientRect();
       const budget = Math.sqrt(MAX_RENDER_PIXELS / Math.max(1, width * height));
-      const next = Math.max(1, Math.min(1.5, window.devicePixelRatio || 1, budget));
+      const next = Math.max(1, Math.min(2, window.devicePixelRatio || 1, budget));
       setDpr(Math.round(next * 20) / 20);
     };
     update();

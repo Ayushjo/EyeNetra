@@ -1,4 +1,5 @@
 import { FRAMES, type FrameSku } from "./frames";
+import { SCANNED_FRAMES } from "./scannedFrames";
 
 /** One product the shop sells that the mirror can show (see products.server.ts). */
 export type Product = {
@@ -24,16 +25,24 @@ function startingIn(frame: FrameSku, variantId: string): FrameSku {
 
 /**
  * What the dial walks: the shop's products, in the order the assistant shows
- * them (cheapest first). Staff mode adds the 3D frames that have no product.
+ * them (cheapest first), then the 3D-scanned frames (shown to everyone, with
+ * no price until the shop lists them as products). Staff mode adds the other
+ * 3D frames that have no product.
  */
 export function dialEntries(products: Product[], staff: boolean): DialEntry[] {
   const out = products.flatMap<DialEntry>((p) => {
     const frame = FRAMES.find((f) => f.id === p.frameId);
     return frame ? [{ frame: startingIn(frame, p.variantId), product: p }] : [];
   });
+  const listed = new Set(products.map((p) => p.frameId));
+  const unlisted = (f: FrameSku) => !listed.has(f.id);
+  const scans = SCANNED_FRAMES.filter(unlisted);
+  out.push(...scans.map((frame) => ({ frame, product: null })));
   if (staff) {
-    const sold = new Set(products.map((p) => p.frameId));
-    out.push(...FRAMES.filter((f) => !sold.has(f.id)).map((frame) => ({ frame, product: null })));
+    const scanIds = new Set(scans.map((f) => f.id));
+    out.push(
+      ...FRAMES.filter((f) => unlisted(f) && !scanIds.has(f.id)).map((frame) => ({ frame, product: null })),
+    );
   }
   return out;
 }
