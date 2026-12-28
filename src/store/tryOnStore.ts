@@ -164,13 +164,14 @@ type TryOnState = {
 type TryOnStore = ReturnType<typeof createTryOnStore>;
 
 /** Bump when store shape/actions change so Fast Refresh doesn't keep a stale singleton. */
-const STORE_VERSION = 10;
+const STORE_VERSION = 11;
 
 function createTryOnStore() {
   return create<TryOnState>((set, get) => ({
-    // Start bare-faced: glasses appear only once a frame is picked.
-    selectedFrameId: null,
-    selectedVariantId: null,
+    // Start wearing the first frame: the dial opens with it in the selection
+    // box, so a bare face there looked like the glasses had failed to load.
+    selectedFrameId: FRAMES[0].id,
+    selectedVariantId: FRAMES[0].variants[0].id,
     landmarks: null,
     transformMatrix: null,
     hasFace: false,
