@@ -17,6 +17,8 @@ Blender (headless) scripts used for the scanner vendor's demo scans (Dec 2026).
      rim opening in the front projection and adds a lens sheet 1.5 mm larger, tucked under the rim.
 3. `$B -b --python 3_decimate_export_glb.py -- in.blend public/models/scans/x.glb 60000`
    (strips scanner vertex colours, decimates, exports Y-up as-is with JPEG textures).
-4. Add a SKU in `src/data/scannedFrames.ts` (lensSpanMm from the frame's size marking, e.g. 51□22 → 124).
+4. `python3 4_set_lens_blend.py public/models/scans/x.glb` — Blender exports the lens as solid;
+   the try-on test needs it see-through.
+5. Add a SKU in `src/data/scannedFrames.ts` (lensSpanMm from the frame's size marking, e.g. 51□22 → 124).
 
 `check_render.py -- file.blend prefix` writes front / top / side workbench renders for checking.
