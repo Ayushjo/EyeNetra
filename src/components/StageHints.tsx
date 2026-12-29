@@ -51,7 +51,7 @@ export function FramingHint() {
 const STAFF_HOLD_MS = 1500;
 
 /**
- * Wordmark in the mirror's corner. Pressing and holding it toggles staff
+ * Wordmark in the corner, in line with the camera's window. Pressing and holding it toggles staff
  * tools (also: Ctrl+Shift+S, or ?staff=1 / ?staff=0 in the URL).
  */
 export function BrandMark() {
@@ -74,7 +74,7 @@ export function BrandMark() {
 
   return (
     <div
-      className="pointer-events-auto absolute left-3 top-3 z-50 select-none sm:left-4 sm:top-4"
+      className="pointer-events-auto absolute left-[3rem] top-3 z-50 select-none sm:top-4 portrait:left-[2.5rem]"
       onPointerDown={start}
       onPointerUp={cancel}
       onPointerLeave={cancel}

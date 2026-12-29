@@ -120,7 +120,7 @@ function InputModeToggle() {
     </button>
   );
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-3 z-50 flex rounded-full bg-black/35 p-1 backdrop-blur-md sm:bottom-4 sm:left-4">
+    <div className="pointer-events-auto absolute bottom-3 left-0 z-50 flex rounded-full bg-black/35 p-1 sm:bottom-4">
       {opt(
         "voice",
         t.speak,
@@ -148,7 +148,7 @@ function TextModeError() {
   const reason = useFriendlyError(errorMessage);
   if (phase !== "error" && !errorMessage) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[7.5rem] z-50 flex justify-center px-3 sm:bottom-[8.5rem] portrait:bottom-[34rem]">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[6.5rem] flex justify-center px-3">
       <span
         className="rounded-full bg-rose-50/95 px-3 py-1 text-xs font-medium text-rose-700 shadow-sm"
       >
@@ -179,7 +179,7 @@ function FrameDrop() {
   return (
     <div
       key={`flash-${seq}`}
-      className="face-flash pointer-events-none absolute left-1/2 top-[38%] z-30 h-[55%] w-[45%] portrait:top-[30%] portrait:h-[40%] portrait:w-[62%] -translate-x-1/2 -translate-y-1/2 rounded-[50%]"
+      className="face-flash pointer-events-none absolute left-1/2 top-[46%] z-30 h-[62%] w-[46%] portrait:h-[52%] portrait:w-[66%] -translate-x-1/2 -translate-y-1/2 rounded-[50%]"
       style={{ boxShadow: "0 0 70px 26px rgba(255,255,255,0.45), inset 0 0 50px 18px rgba(255,255,255,0.30)" }}
     />
   );
@@ -190,7 +190,7 @@ function LikeBurst() {
   const seq = usePulse(useVoiceStore((s) => s.likeSeq), 1500);
   if (!seq) return null;
   return (
-    <div key={seq} className="pointer-events-none absolute left-1/2 top-[45%] z-40 portrait:top-[36%]">
+    <div key={seq} className="pointer-events-none absolute left-1/2 top-[45%] z-40">
       <HeartIcon className="like-float h-7 w-7 text-rose-400 drop-shadow" />
     </div>
   );
@@ -210,32 +210,31 @@ export function showSuggestionOnFace(s: TryOnSuggestion) {
   useVoiceStore.setState({ activeSku: s.sku });
 }
 
-/** Everything the voice assistant draws on top of the mirror. */
+/** What the assistant draws on the camera's picture: captions and effects. */
+export function PictureOverlay() {
+  const textMode = useUiStore((s) => s.inputMode === "text");
+  const onMirror = useKioskStore((s) => s.view === "mirror");
+  return (
+    <div className="pointer-events-none absolute inset-0 z-40 select-none">
+      <FrameDrop />
+      <LikeBurst />
+      {textMode ? <TextModeError /> : null}
+      {/* My picks, the number and the staff screen say what to do themselves. */}
+      {onMirror ? <VoiceCaptions /> : null}
+    </div>
+  );
+}
+
+/** The assistant and its controls, under the camera's window and as wide as it (TryOnStage). */
 export function VoiceStageOverlay() {
   const phase = useVoiceStore((s) => s.phase);
   const hasHistory = useVoiceStore((s) => s.suggestions.length > 0);
   const textMode = useUiStore((s) => s.inputMode === "text");
-  const onMirror = useKioskStore((s) => s.view === "mirror");
   const attract = phase === "off" && !hasHistory;
   return (
-    <div className="pointer-events-none absolute inset-0 z-40 select-none">
-      {/* Soft vignette so captions, strip and the controls stay legible. */}
-      <div
-        className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/45 to-transparent ${textMode ? "h-64 portrait:h-44" : "h-44"}`}
-      />
-      <FrameDrop />
-      <LikeBurst />
-      {/* My picks, the number and the staff screen say what to do themselves. */}
-      {onMirror ? <VoiceCaptions /> : null}
+    <div className="pointer-events-none absolute inset-y-0 left-[3rem] right-[31rem] z-40 select-none portrait:inset-x-[2.5rem]">
       <InputModeToggle />
-      {textMode ? (
-        <>
-          <TextModeError />
-          <TextComposer />
-        </>
-      ) : (
-        <VoicePresence attract={attract} />
-      )}
+      {textMode ? <TextComposer /> : <VoicePresence attract={attract} />}
     </div>
   );
 }

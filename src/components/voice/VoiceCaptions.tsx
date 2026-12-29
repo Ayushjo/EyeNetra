@@ -126,9 +126,9 @@ export function VoiceCaptions() {
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 z-40 flex flex-col items-center gap-2 px-3 transition-opacity duration-500 sm:px-6 ${
-        textMode ? "bottom-[9.25rem] sm:bottom-[8.5rem]" : "bottom-[8.25rem] sm:bottom-[9.75rem]"
-      } portrait:bottom-[28.5rem] ${visible ? "opacity-100" : "opacity-0"}`}
+      className={`pointer-events-none absolute inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 bg-gradient-to-t from-black/45 to-transparent px-3 pb-5 pt-14 transition-opacity duration-500 sm:px-6 ${
+        visible ? "opacity-100" : "opacity-0"
+      }`}
       aria-live="polite"
     >
       {text ? (
